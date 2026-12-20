@@ -2,7 +2,7 @@
 
 A complete guide to the two plugins in this marketplace: what they do, how the parts fit together, and every step they take.
 
-It describes `usiatech-engineering` 0.31.2 and `usiatech-usage-band` 0.3.3.
+It describes `usiatech-engineering` 0.32.0 and `usiatech-usage-band` 0.3.3.
 
 ## Contents
 
@@ -125,6 +125,7 @@ Say to Claude: **"set up the engineering plugin"**.
 | "do the tests catch this?" | `mutation-test` | Gaps in the tests |
 | "commit" / "open a PR" / "release" | `release` | Reviews, commit, PR, merge, tag |
 | "update the user guide" | `user-guide-update` | Changed help pages and changelog |
+| "run this unattended" / "nightly run" | `unattended` | The work carries on without asking; approves nothing |
 
 ---
 
@@ -206,7 +207,7 @@ flowchart TB
     end
     subgraph build["Step 2 · Building"]
         direction LR
-        debug["debug"] --> tdd["tdd"] ~~~ mutate["mutation-test"]
+        debug["debug"] --> tdd["tdd"] ~~~ mutate["mutation-test"] ~~~ unatt["unattended"]
     end
     subgraph ship["Step 3 · Checking and shipping"]
         direction LR
@@ -219,7 +220,7 @@ flowchart TB
     plan --> build --> ship
     ship -- "release calls the reviewers" --> rev
     plan -- "pre-flight" --> rev
-    class setup,clarify,spec,tickets,approve,debug,tdd,mutate,verify,release,steps,guide step
+    class setup,clarify,spec,tickets,approve,debug,tdd,mutate,unatt,verify,release,steps,guide step
     class gov,conv,sec,silent,wf,supply agent
     classDef step fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e,stroke-width:1.5px
     classDef agent fill:#ede9fe,stroke:#7c3aed,color:#3b0764,stroke-width:1.5px
@@ -241,8 +242,9 @@ flowchart TB
 | `release` | Run the whole shipping flow | Commit and PR text | Findings, merge, version |
 | `release-steps` | Mechanical git and Jira steps | Commits, merges, tags | Never asks; returns decisions |
 | `user-guide-update` | Keep help pages current | Guide and changelog | Before applying |
+| `unattended` | Carry on without you, only when you ask | The handoff note | Asks nothing; leaves approvals waiting for you |
 
-`verify` and `release-steps` run **forked**: in a separate conversation that returns only a short summary, which keeps the main conversation small and cheaper.
+`verify` and `release-steps` run **forked**: in a separate conversation that returns only a short summary, which keeps the main conversation small and cheaper. `release-steps` runs in its own `release-runner` agent, which has only the tools those steps need. `release` reads its Jira, version and docs-version instructions only when the repo's settings use them.
 
 ### 6.3 Reviewer agents
 
@@ -251,11 +253,13 @@ flowchart TB
 | `governance-reviewer` | Was this asked for and approved? Did anything dangerous happen? | Opus (Sonnet for small cases) | Plan pre-flight and every release |
 | `convention-reviewer` | Does it follow the repo's `AGENTS.md`? | Sonnet | Release |
 | `security-reviewer` | Can it be attacked or leak secrets? | Opus | Release |
-| `silent-failure-reviewer` | Could an error be hidden? | Sonnet | Release |
+| `silent-failure-reviewer` | Could an error be hidden? | Sonnet | When a changed file holds error handling, or it can't tell |
 | `workflow-reviewer` | Are the GitHub workflows safe? | Sonnet | When workflows change |
 | `supply-chain-reviewer` | Are new packages safe? | Sonnet | When dependencies change |
 
 The governance reviewer answers **PASS**, **FLAG** (you decide) or **BLOCK** (must be fixed). Reviewers report only findings they are at least 80% sure of.
+
+`release` runs `scripts/select-reviewers.mjs` to pick the reviewers from the diff. The other reviewers your list names always run on code. A docs-only change gets none.
 
 ### 6.4 Hooks
 
@@ -264,9 +268,14 @@ flowchart LR
     s["Session starts, resumes,<br/>clears or compacts"] --> h1["output-level.mjs<br/>sets how chatty Claude is"]
     a["Before a command<br/>or a file edit"] --> h2["governance-guard.mjs<br/>allow, ask or deny"]
     b["After a command,<br/>successful or not"] --> h3["bash-workflow-check.mjs<br/>checks changed workflows"]
-    class s,h1,a,h2,b,h3 step
+    s --> h4["handoff.mjs<br/>asks for and restores<br/>the handoff note"]
+    t["After a batch of tools,<br/>or your message"] --> h4
+    s --> h5["ci-drift.mjs<br/>warns of old CI scripts"]
+    class s,h1,a,h2,b,h3,t,h4,h5 step
     classDef step fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e,stroke-width:1.5px
 ```
+
+`handoff.mjs` asks for the handoff note above `session.contextAdvisoryTokens` and, in an unattended run, puts it back after a compaction. `ci-drift.mjs` warns when your copied CI scripts differ from the plugin's. Both only advise.
 
 ### 6.5 Code modules (developers)
 
@@ -274,10 +283,10 @@ Paths are relative to `plugins/usiatech-engineering/`.
 
 ```mermaid
 flowchart TB
-    hooks["🛡️ hooks/scripts<br/>guard, policy, after-Bash check,<br/>state, log, output level"]
+    hooks["🛡️ hooks/scripts<br/>guard modules, tokenizer,<br/>after-Bash check, handoff,<br/>CI drift, state, log, output level"]
     gate["✅ skills/verify<br/>gate, steps, record, docs-only"]
-    util["⚙️ scripts<br/>session check, Jira,<br/>versions"]
-    ci["☁️ CI entry points<br/>governance-checks, run-verify,<br/>post-verdict, governance-gate"]
+    util["⚙️ scripts<br/>session check, Jira, versions,<br/>reviewer selection, release git"]
+    ci["☁️ CI entry points<br/>governance-checks, ci-plan, run-verify,<br/>post-verdict, governance-gate"]
     runner["🧪 mutation-runner"]
     shared["📚 templates/github/scripts: the shared rules<br/>governance, workflow, supply-chain,<br/>fake-pass and step selection"]
     hooks --> shared
@@ -300,11 +309,11 @@ flowchart TB
 
 | Folder | Files |
 |---|---|
-| `hooks/scripts` | `governance-guard` (entry), `governance-policy` (all decisions), `bash-workflow-check`, `governance-state`, `governance-log`, `output-level` |
-| `skills/verify` | `gate` (entry), `gate-steps`, `gate-record`, `docs-only` |
+| `hooks/scripts` | `governance-guard` (entry), `governance-policy` (public entry of the guard's decisions), `guard-config`, `guard-edit`, `guard-command`, `shell-tokens`, `bash-workflow-check`, `governance-state`, `governance-log`, `output-level`, `handoff`, `ci-drift` |
+| `skills/verify` | `gate` (entry), `gate-steps`, `gate-record`, `docs-only`, `changed-files` |
 | `skills/mutation-test` | `mutation-runner` |
-| `scripts` | `session-check`, `jira-tracker`, `next-version`, `doc-versions` |
-| `templates/github/scripts` | `governance-rules`, `workflow-rules`, `supply-chain-rules` and `-lookups`, `fake-pass-rules` and `-check`, `verify-select`, the CI entry points, `main-module` |
+| `scripts` | `session-check`, `jira-tracker`, `next-version`, `doc-versions`, `select-reviewers`, `release-git` |
+| `templates/github/scripts` | `governance-rules`, `workflow-rules`, `supply-chain-rules` and `-lookups`, `fake-pass-rules` and `-check`, `verify-select`, the CI entry points (with `ci-plan`), `main-module` |
 
 **Why the rules live under `templates/`:** the same rule files are used by the local guard and copied into your repository for CI, so both judge by the same rules.
 
@@ -558,7 +567,7 @@ flowchart TD
     docs -- "No" --> fp["Fake-pass check:<br/>skipped, focused, empty or<br/>assertion-free tests"]
     fp --> fpok{"Clean?"}
     fpok -- "No" --> fail["Gate: FAIL<br/>propose a fix"]
-    fpok -- "Yes" --> steps["Run steps one by one:<br/>quick ones first, slow ones last"]
+    fpok -- "Yes" --> steps["Run steps: quick ones first,<br/>slow ones last. Marked<br/>parallel steps run together"]
     steps --> ok{"Step passed?"}
     ok -- "No" --> fail
     ok -- "Yes" --> more{"More steps?"}
@@ -580,6 +589,8 @@ flowchart TD
 
 **Rescue options:** `--resume` restarts from the failed step if nothing changed. `--rerun-fix` (opt-in) reruns only what a fix affects.
 
+**Parallel steps:** steps next to each other that are marked `"parallel": true` run together, up to the CPU count. Results still print in config order. If one fails, the others in its batch finish and nothing after them starts. Mark only steps that do not share a port, database or build output.
+
 A criterion without evidence is reported as **not shown**. That is a warning, not a gate failure.
 
 **Gate runner exit codes:** 0 passed, 1 failed, 2 could not run (also a failure), 130 interrupted.
@@ -597,7 +608,7 @@ flowchart TD
     gov --> g{"Verdict?"}
     g -- "BLOCK" --> fix["Fix"]
     g -- "FLAG" --> dec["👤 Decide"] --> s2
-    g -- "PASS" --> s2["Stage 2 in parallel:<br/>convention, silent-failure, security,<br/>plus workflow or supply-chain"]
+    g -- "PASS" --> s2["Stage 2 in parallel:<br/>reviewers picked<br/>from the diff"]
     gate --> final
     s2 --> find{"Blocking findings?"}
     find -- "Yes" --> fix
@@ -620,7 +631,7 @@ flowchart TD
     classDef person fill:#fde68a,stroke:#d97706,color:#451a03,stroke-width:1.5px
 ```
 
-On a small change (5 files or fewer, all in the plan), stages 1 and 2 run at the same time. A docs-only change skips the gate and the reviewers; your own reading of the documents replaces them.
+On a small change (5 files or fewer, all in the plan), stages 1 and 2 run at the same time. A docs-only change skips the gate and the reviewers; your own reading of the documents replaces them. Which reviewers run is decided from the diff (section 6.3).
 
 ### 8.9 Merge, version bump and release
 
@@ -635,11 +646,11 @@ flowchart TD
     calc --> conf["👤 Confirm or override"]
     conf --> bump["Version bump PR, merged"]
     sem -- "No" --> promo
-    bump --> promo["Merge develop into main<br/>after CI is green"]
-    promo --> tag["Create and push the tag"]
+    bump --> promo["Script merges develop<br/>into main, after CI is green"]
+    promo --> tag["Script creates the tag;<br/>each push runs on its own"]
     tag --> keys{"Jira keys in commits?"}
     keys -- "Yes" --> confk["👤 Confirm the list"] --> j2["Jira: released"] --> clean
-    keys -- "No" --> clean["Delete the finished branch"]
+    keys -- "No" --> clean["Script deletes the<br/>finished branch"]
     class m,ask,conf,confk person
     class mg,j1,calc,bump,promo,tag,j2,clean step
     class wait bad
@@ -651,6 +662,8 @@ flowchart TD
 ```
 
 Branch names and tag format are settings. The defaults are `develop`, `main` and a date tag such as `12JAN2027-01`.
+
+A script, `release-git.mjs`, does the merge, the tag and the branch clean-up. It never pushes: each push runs as its own command, so the guard checks it.
 
 | Version change | When |
 |---|---|
@@ -774,15 +787,19 @@ These run on GitHub for repositories that installed the workflow during setup.
 ```mermaid
 flowchart TD
     pr(["Pull request"]) --> a["governance-checks<br/>fixed rules, no AI"]
-    pr --> b["verify-gate<br/>same commands as local"]
+    pr --> p["ci-plan<br/>picks the suites"]
+    p --> b["verify-gate<br/>the verify steps"]
+    p --> s["conditional-suite<br/>one job per suite"]
     pr --> c["ai-governance-review<br/>Claude reads the diff"]
     a --> g{"governance-gate<br/>required check"}
+    p --> g
     b --> g
+    s --> g
     c --> g
     g -- "all good" --> ok["✅ Can merge"]
     g -- "problem" --> no["❌ Blocked"]
     class pr term
-    class a,b,c step
+    class a,p,b,s,c step
     class g decision
     class ok good
     class no bad
@@ -804,9 +821,13 @@ flowchart TD
 
 The same job then runs a secrets scan (gitleaks).
 
-**The gate fails when:** a check or the verify gate fails, the AI says BLOCK or errors, the AI says FLAG without the approval label, or there is no verdict for the latest commit. A skipped AI review is accepted only when it is turned off, or the PR is a draft or from a fork.
+**Jobs and caching:** `ci-plan` picks the `verifyConditional` suites the changed files select, and each runs as its own `conditional-suite` job. CI caches the package store and the build folders in `ci.cachePaths` (default `.next/cache`). `.turbo` is left out on purpose, because Turbo can replay an earlier "pass". CI runs steps one at a time, even those marked `parallel`.
+
+**The gate fails when:** a check, the verify gate, the CI plan or a suite job fails, the AI says BLOCK or errors, the AI says FLAG without the approval label, or there is no verdict for the latest commit. A skipped AI review is accepted only when it is turned off, or the PR is a draft or from a fork.
 
 **Tamper resistance:** scripts and rules are read from the base branch, so a PR cannot rewrite its own checks. The workflow file itself is the exception, so protect `.github/**` with Code Owner review.
+
+**Upgrading:** commit the new scripts and workflow to the base branch first, because CI reads them from there. At session start the plugin warns when a repo's `.github/scripts` differ from its own templates. It does not compare the workflow file.
 
 ---
 
@@ -872,6 +893,7 @@ Ring colours: blue under 60%, amber from 60%, red from 85%. A dash means "no rea
 | `.claude/engineering.json` | Plugin settings | Yes |
 | `.claude/governance.md` | Extra rules and standing decisions | Yes |
 | `.claude/plans/active.md` | The current approved plan | No |
+| `.claude/plans/active.state.md` | The handoff note: progress and next step | No |
 | `.claude/plans/archive/` | Finished plans | Yes |
 | `.claude/governance-log.jsonl` | What the guard did | No |
 | `docs/specs/`, `docs/adr/` | Specs and decisions | Yes |
@@ -884,7 +906,8 @@ Ring colours: blue under 60%, amber from 60%, red from 85%. A dash means "no rea
 | `governance` | What the guard denies, asks or allows |
 | `protectedPaths`, `immutableWhenCommitted` | Files that must not be edited |
 | `reviewers`, `reviewerModels`, `planning` | Who reviews, and on which model |
-| `decisions`, `output`, `session` | How questions and progress are shown |
+| `decisions`, `output`, `session` | How questions and progress are shown; when the handoff note is written |
+| `ci` | What CI caches between runs |
 | `tickets`, `userGuide` | Tracker and help pages |
 
 Start from the [template](../plugins/usiatech-engineering/templates/engineering.json). Every key is described in the [plugin README](../plugins/usiatech-engineering/README.md#per-repo-configuration-claudeengineeringjson).
@@ -901,8 +924,9 @@ Start from the [template](../plugins/usiatech-engineering/templates/engineering.
 | The gate fails but I think the code is fine | Read the named failing step and its log. For a passing problem such as a stopped service, use `verify --resume` |
 | Claude shows very little detail | That is `output.level: low`. Set `high` for normal output |
 | A change to settings did nothing | Several settings are read from the base branch, so merge it first |
-| CI behaves differently from my machine | Re-copy `templates/github/scripts/` into `.github/scripts/` after upgrading |
+| CI behaves differently from my machine | Re-copy `templates/github/` after upgrading. A new session warns when the copied scripts differ |
 | Two copies of the plugin seem active | Run `claude plugin list` and remove the older project-scope one |
+| Can it run overnight? | Yes. Ask for an unattended run, in `auto` permission mode. Your next message ends the mode, and approvals still wait for you |
 | How do I update? | `/plugin marketplace update usiatech` |
 
 ---
@@ -916,10 +940,11 @@ Start from the [template](../plugins/usiatech-engineering/templates/engineering.
 plugins/usiatech-engineering/
   skills/      procedures (SKILL.md) and the gate and mutation runners
   agents/      reviewer definitions
-  hooks/       hooks.json and guard code
-  scripts/     Jira, version and session tools
+  hooks/       hooks.json, guard and other hook code
+  scripts/     Jira, version, session, reviewer and release tools
   templates/   files copied into your repo, including the shared rules
   tests/       Node built-in test runner
+  CHANGELOG.md, GUARD.md          version history and guard rules
 plugins/usiatech-usage-band/      a single hooks module
 docs/                             specs, ADRs, audits, roadmap
 ```
@@ -934,7 +959,7 @@ claude plugin validate plugins/usiatech-usage-band
 claude plugin test plugins/usiatech-usage-band
 ```
 
-There are no dependencies to install. GitHub runs the tests on Ubuntu and Windows with Node 20 and 22.
+There are no dependencies to install. GitHub runs the tests on Ubuntu and Windows with Node 20 and 22. `npm test` also fails when the version strings of any marketplace plugin disagree.
 
 ### Rules that came from real bugs
 
@@ -962,7 +987,7 @@ Decisions are recorded in [docs/adr/](adr/), specs in [docs/specs/](specs/), and
 
 ## 16. Bottlenecks and suggested improvements
 
-These are **proposals**. None is built or approved. Each would go through the normal plan and approval flow.
+Rows of 16.3 marked **Shipped** are built. The others are **proposals**: not built or approved. Each would go through the normal plan and approval flow.
 
 ### 16.1 What has been measured
 
@@ -997,27 +1022,26 @@ Effort: **S** hours, **M** days, **L** weeks. Effort and benefit are judgements,
 | # | Bottleneck | Suggested improvement | Benefit | Effort | Trade-off |
 |---|---|---|---|---|---|
 | 1 | No current measurement of speed or cost | Re-run the usage audit on the current version, and add gate, review and CI times. Set one target for each | Stops guesswork on everything below | S | None significant |
-| 2 | Long conversations dominate cost | Build roadmap item B12, a `handoff` note, so a new session can resume a plan cheaply | High | M | A note can go stale |
-| 3 | Every release reviews with up to six agents | Choose reviewers by what changed, for example skip silent-failure review when no error handling is touched | High on small changes | M | A wrong choice misses a finding. Keep governance and security always on for code |
-| 4 | Large `release-steps` starting context | Find out why it starts at 60k to 88k; consider plain scripts for merge, tag and clean-up | Medium to high | M | Scripts handle surprises less gracefully |
-| 5 | Long skill files are loaded in full | `release` is about 15 KB. Move Jira, version and docs-version branches into files read only when the repo uses them | Medium | M | More files to keep consistent |
-| 6 | The gate runs steps one at a time | Let steps marked independent run in parallel | Medium where suites are slow | M | Interleaved logs and shared-resource clashes |
-| 7 | CI repeats the whole gate | Cache dependencies and build output, and run conditional suites as separate jobs | Medium | S to M | Caches can hide stale results |
+| 2 | Long conversations dominate cost | **Shipped in 0.32.0:** above `session.contextAdvisoryTokens` the plugin asks for a handoff note and suggests a new session; a requested unattended run carries on instead | High | M | A note can go stale |
+| 3 | Every release reviews with up to six agents | **Shipped in 0.32.0:** `select-reviewers.mjs` picks reviewers from the diff and skips silent-failure review only when no changed file holds error handling | High on small changes | M | A wrong choice misses a finding. Keep governance and security always on for code |
+| 4 | Large `release-steps` starting context | **Shipped in 0.32.0:** the release steps run in a slim `release-runner` agent, and `release-git.mjs` does the merge, tag and clean-up | Medium to high | M | Scripts handle surprises less gracefully |
+| 5 | Long skill files are loaded in full | **Shipped in 0.32.0:** Jira, version and docs-version steps are read only when the config uses them, and the review rules have their own file | Medium | M | More files to keep consistent |
+| 6 | The gate runs steps one at a time | **Shipped in 0.32.0:** gate steps marked `"parallel": true` run together, up to the CPU count | Medium where suites are slow | M | Interleaved logs and shared-resource clashes |
+| 7 | CI repeats the whole gate | **Shipped in 0.32.0:** CI caches the package store and `ci.cachePaths`, and runs each selected conditional suite as its own job | Medium | S to M | Caches can hide stale results |
 | 8 | Two PRs per release (work, then version bump) | Offer an opt-in to bump the version inside the work PR for single-stream repos | Medium | M | Parallel PRs would clash on the version |
-| 9 | Copied CI scripts drift after upgrades | Stamp the plugin version into the copied files and warn at session start when they differ, or publish a reusable GitHub workflow | Medium, fewer "works locally" surprises | M | A reusable workflow adds a remote dependency to pin |
-| 10 | The guard's policy is one 1,500-line file matching command text | Split it into command, edit and config modules, then replace ad hoc patterns with one shell tokenizer | Easier changes, fewer bypass fixes | L | High regression risk. The existing tests must guard it |
+| 9 | Copied CI scripts drift after upgrades | **Shipped in 0.32.0:** a new session warns when the copied scripts differ from the plugin's; there is no version stamp or reusable workflow | Medium, fewer "works locally" surprises | M | A reusable workflow adds a remote dependency to pin |
+| 10 | The guard's policy is one 1,500-line file matching command text | **Shipped in 0.32.0:** the guard is split into command, edit and config modules, and its two command readers share one tokenizer; the rule patterns are unchanged | Easier changes, fewer bypass fixes | L | High regression risk. The existing tests must guard it |
 | 11 | A single approver can stall work | Name a backup approver and document which decisions can be standing decisions | Less waiting | S | Wider approval rights |
-| 12 | The plugin README is very long, mostly version history | Move the version table to `CHANGELOG.md` and the guard rules to their own page | Easier to learn | S | The release settings must point at the new changelog |
-| 13 | Version numbers are edited in several places | The engineering plugin's versions are already tested; add the same test for the usage band | Fewer release mistakes | S | None |
+| 12 | The plugin README is very long, mostly version history | **Shipped in 0.32.0:** the version table is in `CHANGELOG.md` and the guard rules are in `GUARD.md` | Easier to learn | S | The release settings must point at the new changelog |
+| 13 | Version numbers are edited in several places | **Shipped in 0.32.0:** the tests fail when the version strings of any marketplace plugin disagree | Fewer release mistakes | S | None |
 | 14 | No tests that skills behave as written | Roadmap item B20: scripted skill evaluations | Catches silent drift | L | Running them costs usage |
 
 ### 16.4 Suggested order
 
 ```mermaid
 flowchart LR
-    p1["First<br/>1 measure<br/>12, 13 quick wins"] --> p2["Next<br/>2 handoff<br/>3 reviewer selection<br/>4 release-steps size"]
-    p2 --> p3["Then<br/>5 to 9<br/>faster gate, CI, release"]
-    p3 --> p4["Later<br/>10 and 14<br/>structural work"]
-    class p1,p2,p3,p4 step
+    p1["First<br/>1 measure"] --> p2["Then<br/>8 one PR per release"]
+    p2 --> p3["Later<br/>14 skill evaluations"]
+    class p1,p2,p3 step
     classDef step fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e,stroke-width:1.5px
 ```

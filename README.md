@@ -91,9 +91,11 @@ A shared engineering workflow and governance layer for Claude Code. Project rule
 
 - **Planning:** `clarify`, `to-spec`, `to-tickets` and `approve-plan` turn a request into a spec, tickets and an approved plan with measurable acceptance criteria. The plan sets the edit scope.
 - **Building:** `tdd` (red, green, refactor with evidence), `debug` (root cause before fix) and `mutation-test` (proves the tests catch a broken fix).
-- **Verifying:** `verify` runs the repo's gate (typecheck, tests, build, conditional suites) and checks the plan's acceptance criteria.
+- **Verifying:** `verify` runs the repo's gate (typecheck, tests, build, conditional suites) and checks the plan's acceptance criteria. Gate steps marked `"parallel": true` run together.
+- **Long and unattended runs:** above a context size the plugin has Claude write a handoff note, so a new session can resume. Ask for an unattended or nightly run and it carries on without asking (needs `auto` permission mode); approvals still wait for you, and your next message ends the mode.
 - **Releasing:** `release` and `release-steps` do scoped staging, reviews, a conventional commit, PR, merge, tag, semver bump and branch clean-up, with optional Jira updates.
-- **Reviewers:** read-only agents for governance, conventions, security, silent failures, GitHub workflows and npm supply chain.
+- **Reviewers:** read-only agents for governance, conventions, security, silent failures, GitHub workflows and npm supply chain, picked from the diff.
+- **CI kit:** checks each pull request on GitHub, runs each conditional suite as its own job, caches packages and build output, and a new session warns when a repo's copied CI scripts differ from the plugin's.
 - **Governance guard:** a hook on every shell command and file edit. It denies destructive actions and secret writes, asks before risky commands, edits to governance, CI or dependency files and edits outside the plan, and logs every decision to `.claude/governance-log.jsonl`.
 - **Docs:** `user-guide-update` keeps an end-user guide and its changelog current.
 
@@ -106,6 +108,7 @@ Each repo configures the plugin in `.claude/engineering.json`; run the `setup-en
 - `governance`: the guard's protected branches, ask paths, extra deny and ask command rules, trusted write and delete paths, plan-edit trust and workflow or dependency finding allowlist.
 - `protectedPaths`, `immutableWhenCommitted`, `allowEnvExample`: files the guard never lets Claude edit, or only until committed.
 - `reviewers`, `reviewerModels`, `planning`, `decisions`, `session`: which reviewers run, on which model, and how decisions are batched.
+- `ci`: the build folders the CI kit caches (`ci.cachePaths`).
 - `tickets`: GitHub issues (default) or Jira.
 - `userGuide`: where the end-user guide lives.
 
