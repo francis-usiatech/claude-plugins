@@ -70,6 +70,7 @@ The people who use and maintain the plugin pay for time and context it doesn't n
 
 ## Open questions
 - Which Jira tool names does the slim agent list when the connector's server name differs between installs? Deferred: settled by a spike at the start of the R3 ticket.
+  - Answered in ESP-174: the agent names each tool for the `claude.ai Atlassian MCP` and `plugin:design:atlassian` servers. A connector under another server name fails with every key reported.
 
 ## Tickets
 Filed in Jira under ESP-27.
