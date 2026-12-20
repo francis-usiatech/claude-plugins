@@ -14,6 +14,10 @@
       "run": "pnpm build"
     }
   ],
+  "ci": {
+    "$comment": "Build folders the CI kit caches between runs, relative to the repo root (default .next/cache). An empty list turns the build cache off. Add .turbo only if you accept that a commit of a PR can leave a task result that a later commit of the same PR replays as a pass. Read from the base branch.",
+    "cachePaths": [".next/cache"]
+  },
   "verifyConditional": [
     {
       "name": "tenant isolation",

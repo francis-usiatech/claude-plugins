@@ -471,6 +471,21 @@ describe('plugin structure: shipped CI kit hardening (#13)', () => {
     return { job, action }
   }
 
+  it('should run each conditional suite as its own job under governance-gate, and cache (ESP-179)', async () => {
+    const { parseWorkflowYaml } = await import('../templates/github/scripts/workflow-rules.mjs')
+    const { jobs } = parseWorkflowYaml(read(WORKFLOW)).doc
+    assert.deepEqual([...jobs['governance-gate'].needs].sort(), Object.keys(jobs).filter((j) => j !== 'governance-gate').sort())
+    const run = (job) => jobs[job].steps.find((s) => String(s.run).includes('run-verify.mjs'))
+    assert.equal(run('verify-gate').env.VERIFY_SCOPE, 'main')
+    // A failed plan fails verify-gate itself: an older gate on the base branch accepts a skipped one.
+    assert.equal(jobs['verify-gate'].if, '${{ !cancelled() }}')
+    assert.equal(jobs['verify-gate'].steps[0].if, "needs.ci-plan.result != 'success'")
+    assert.match(jobs['verify-gate'].steps[0].run, /exit 1/)
+    assert.equal(run('conditional-suite').env.VERIFY_SUITE, '${{ matrix.suite }}')
+    for (const job of ['verify-gate', 'conditional-suite']) assert.equal(jobs[job].steps.filter((s) => String(s.uses).startsWith('actions/cache@')).length, 2, job)
+    assert.doesNotMatch(Object.values(jobs).flatMap((j) => (j.steps ?? []).map((s) => s.run ?? '')).join('\n'), /\$\{\{\s*matrix\./)
+  })
+
   it('should pass its own workflow rules with no unpinned action and no parse problem (AC1)', async () => {
     const { checkWorkflow } = await import('../templates/github/scripts/workflow-rules.mjs')
     const findings = checkWorkflow({ file: '.github/workflows/pr-governance.yml', content: read(WORKFLOW) })
