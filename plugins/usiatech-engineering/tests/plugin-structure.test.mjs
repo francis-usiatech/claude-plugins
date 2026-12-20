@@ -376,6 +376,12 @@ describe('plugin structure: step-4 workflow checks (B10)', () => {
     assert.match(stage2, /`workflow-reviewer`[^\n]*`\.github\/workflows\/`/)
   })
 
+  it('should take the release reviewers from select-reviewers.mjs and say what to do when it fails (ESP-175)', () => {
+    const line = body(read('skills', 'release', 'SKILL.md')).split('\n').find((l) => l.includes('**Which reviewers:**'))
+    assert.match(line, /scripts\/select-reviewers\.mjs/)
+    assert.match(line, /If the script fails[^\n]*spawn every agent in `reviewers`/)
+  })
+
   it('should point security-reviewer at workflow-reviewer for depth', () => {
     assert.match(body(read('agents', 'security-reviewer.md')), /`workflow-reviewer`/)
   })
