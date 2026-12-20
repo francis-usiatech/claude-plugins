@@ -377,7 +377,7 @@ describe('plugin structure: step-4 workflow checks (B10)', () => {
   })
 
   it('should say the PR workflow file runs from the PR and how to enforce the gate', () => {
-    const readme = read('README.md')
+    const readme = read('GUARD.md')
     assert.doesNotMatch(readme, /can't weaken its own gate/)
     assert.match(readme, /runs `pr-governance\.yml` from the PR/)
     assert.match(readme, /Require workflows to pass/)
@@ -392,7 +392,7 @@ describe('plugin structure: step-4 workflow checks (B10)', () => {
     const { parseAllowlist } = await import('../templates/github/scripts/governance-rules.mjs')
     const sample = [{ rule: 'wf-unpinned-action', path: '.github/workflows/pr-governance.yml', reason: 'major tag kept on purpose' }]
     assert.deepEqual(parseAllowlist(sample), { entries: [{ rule: 'wf-unpinned-action', path: '.github/workflows/pr-governance.yml', reason: 'major tag kept on purpose' }], problems: [] })
-    assert.match(read('README.md'), /"rule": "wf-unpinned-action", "path": "\.github\/workflows\/pr-governance\.yml"/)
+    assert.match(read('GUARD.md'), /"rule": "wf-unpinned-action", "path": "\.github\/workflows\/pr-governance\.yml"/)
   })
 })
 
@@ -494,7 +494,7 @@ describe('plugin structure: shipped CI kit hardening (#13)', () => {
     assert.equal(rule('pull_request').parameters.require_code_owner_review, true)
     const setup = body(read('skills', 'setup-engineering', 'SKILL.md'))
     assert.match(setup, /`templates\/ruleset-governance\.json`[^\n]*after the user approves/)
-    const readme = read('README.md')
+    const readme = read('GUARD.md')
     assert.match(readme, /`templates\/ruleset-governance\.json`/)
     assert.match(readme, /required status check alone does not stop/i)
   })
@@ -542,7 +542,7 @@ describe('plugin structure: shipped CI kit hardening (#13)', () => {
 })
 
 describe('plugin structure: step-4.2 fake-pass docs (#21, R18)', () => {
-  const readme = () => read('README.md')
+  const readme = () => read('GUARD.md')
 
   it('should document every fp-* rule with its tier in a README rule table', async () => {
     const { checkFakePasses } = await import('../templates/github/scripts/fake-pass-rules.mjs')
@@ -717,8 +717,8 @@ describe('plugin structure: pre-plan checklist (ESP-66; spec R6, R7, R8, AC6, AC
   it('should document the pre-plan checklist in the README approve-plan row and the 0.18.0 row (plan AC4 / spec AC14)', () => {
     const readme = read('README.md')
     assert.match(readme, /^\| Skill \| `approve-plan` \|[^\n]*pre-plan checklist/im)
-    assert.match(readme, /^\| 0\.18\.0 \|[^\n]*pre-plan checklist/im)
-    assert.match(readme, /^\| 0\.18\.0 \|[^\n]*\*\*Upgrade:\*\*[^\n]*pre-plan checklist needs no opt-in/im)
+    assert.match(read('CHANGELOG.md'), /^\| 0\.18\.0 \|[^\n]*pre-plan checklist/im)
+    assert.match(read('CHANGELOG.md'), /^\| 0\.18\.0 \|[^\n]*\*\*Upgrade:\*\*[^\n]*pre-plan checklist needs no opt-in/im)
   })
 })
 
@@ -752,15 +752,27 @@ describe('plugin structure: batch decisions (ESP-33; spec AC1–AC5)', () => {
 })
 
 describe('plugin structure: release metadata', () => {
-  it('should keep plugin, marketplace and both README versions in step', () => {
-    const version = JSON.parse(read('.claude-plugin', 'plugin.json')).version
+  it('should keep every plugin\'s version strings in step (ESP-173)', () => {
     const repo = path.join(PLUGIN_ROOT, '..', '..')
-    const market = JSON.parse(readFileSync(path.join(repo, '.claude-plugin', 'marketplace.json'), 'utf8'))
-    assert.equal(market.plugins.find((p) => p.name === 'usiatech-engineering').version, version)
-    const v = version.replace(/\./g, '\\.')
-    assert.match(read('README.md'), new RegExp(`^\\| ${v} \\|`, 'm'), 'plugin README version row')
-    assert.match(readFileSync(path.join(repo, 'README.md'), 'utf8'), new RegExp(`\\| UsiaTech Engineering \\| ${v}\\s*\\|`), 'root README table')
-    assert.match(version, /^\d+\.\d+\.\d+$/, 'plugin version is semver (M9)')
+    const json = (...p) => JSON.parse(readFileSync(path.join(repo, ...p), 'utf8'))
+    const rootReadme = readFileSync(path.join(repo, 'README.md'), 'utf8')
+    const { plugins } = json('.claude-plugin', 'marketplace.json')
+    assert.ok(plugins.length > 1, 'the marketplace lists its plugins')
+    for (const { name, source, version } of plugins) {
+      assert.match(version, /^\d+\.\d+\.\d+$/, `${name}: version is semver (M9)`)
+      assert.equal(json(source, '.claude-plugin', 'plugin.json').version, version, `${name}: plugin.json`)
+      const v = version.replace(/\./g, '\\.')
+      assert.match(rootReadme, new RegExp(`\\| ${v}\\s*\\| \`${name}@usiatech\``), `${name}: root README table`)
+    }
+  })
+
+  it('should record the current version in the changelog the release settings name (ESP-173)', () => {
+    const repo = path.join(PLUGIN_ROOT, '..', '..')
+    const { git } = JSON.parse(readFileSync(path.join(repo, '.claude', 'engineering.json'), 'utf8'))
+    assert.equal(git.changelogFile, 'plugins/usiatech-engineering/CHANGELOG.md')
+    const v = JSON.parse(read('.claude-plugin', 'plugin.json')).version.replace(/\./g, '\\.')
+    assert.match(read('CHANGELOG.md'), new RegExp(`^\\| ${v} \\|`, 'm'), 'changelog version row')
+    assert.doesNotMatch(read('README.md'), /^\| \d+\.\d+\.\d+ \|/m, 'the plugin README holds no version rows')
   })
 
   it('should keep the version bump steps in the release skill, in order (ESP-23 AC6)', () => {
