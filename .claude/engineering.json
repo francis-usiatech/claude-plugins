@@ -54,7 +54,7 @@
       ".claude-plugin/marketplace.json",
       "README.md"
     ],
-    "changelogFile": "plugins/usiatech-engineering/README.md"
+    "changelogFile": "plugins/usiatech-engineering/CHANGELOG.md"
   },
   "governance": {
     "planEdits": "all"
