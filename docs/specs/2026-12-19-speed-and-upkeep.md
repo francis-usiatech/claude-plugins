@@ -33,6 +33,7 @@ The people who use and maintain the plugin pay for time and context it doesn't n
 - R4: Merge, tag and branch clean-up are done by a script. A failure is reported and no later git step runs.
 - R5: Reviewers are selected from the diff by code. `silent-failure-reviewer` runs only when error handling changes, or when the script can't tell. Governance, convention and security reviewers run on all code, and repo-added reviewers always run.
 - R6: Jira, version and docs-version instructions are read only when the repo's config uses them.
+  - ESP-176: to reach AC7's size, the review rules also moved, to `skills/release/review-round.md`. No config key turns them on; every commit reads them.
 - R7: Above `session.contextAdvisoryTokens`, the plugin writes `.claude/plans/active.state.md` (progress, next step, plan forward) and suggests a new session that resumes from it.
 - R8: When the user asks for an unattended (nightly) run, the plugin writes the note, suggests no new session and carries on. After a compaction the note is put back into context. Without that request this mode is off.
 - R9: Gate steps marked `"parallel": true` run together, limited by the CPU count. Results are printed in config order, and unmarked steps run one at a time.

@@ -18,6 +18,8 @@ const frontmatter = (text) => {
   }
 }
 const body = (text) => text.replace(FRONTMATTER, '')
+// The release skill's other files (ESP-176): the review round, and the sections a config key turns on.
+const releaseFile = (name) => body(read('skills', 'release', name))
 const skills = readdirSync(path.join(PLUGIN_ROOT, 'skills'))
 const agents = readdirSync(path.join(PLUGIN_ROOT, 'agents')).filter((f) => f.endsWith('.md')).map((f) => f.replace(/\.md$/, ''))
 const reviewers = agents.filter((a) => a.endsWith('-reviewer'))
@@ -85,7 +87,7 @@ describe('plugin structure: references', () => {
   })
 
   it('should pick each reviewer model from base-branch reviewerModels, then the agent file (ESP-119)', () => {
-    const release = body(read('skills', 'release', 'SKILL.md'))
+    const release = body(read('skills', 'release', 'review-round.md'))
     assert.match(release, /\*\*Models:\*\*/)
     assert.match(release, /`reviewerModels\[<agent>\]` from the base-branch `\.claude\/engineering\.json`/)
     assert.match(release, /agent file's `model`/)
@@ -164,7 +166,7 @@ describe('plugin structure: references', () => {
   })
 
   it('should review in two stages in release: scope first, then code quality', () => {
-    const text = body(read('skills', 'release', 'SKILL.md'))
+    const text = body(read('skills', 'release', 'review-round.md'))
     const s1 = text.indexOf('Stage 1')
     const s2 = text.indexOf('Stage 2')
     assert.ok(s1 > -1 && s2 > s1, 'Stage 1 must come before Stage 2')
@@ -371,13 +373,13 @@ describe('plugin structure: step-4 workflow checks (B10)', () => {
   })
 
   it('should run workflow-reviewer in release stage 2 only when .github/workflows/ changes', () => {
-    const text = body(read('skills', 'release', 'SKILL.md'))
+    const text = body(read('skills', 'release', 'review-round.md'))
     const stage2 = text.slice(text.indexOf('Stage 2'))
     assert.match(stage2, /`workflow-reviewer`[^\n]*`\.github\/workflows\/`/)
   })
 
   it('should take the release reviewers from select-reviewers.mjs and say what to do when it fails (ESP-175)', () => {
-    const line = body(read('skills', 'release', 'SKILL.md')).split('\n').find((l) => l.includes('**Which reviewers:**'))
+    const line = body(read('skills', 'release', 'review-round.md')).split('\n').find((l) => l.includes('**Which reviewers:**'))
     assert.match(line, /scripts\/select-reviewers\.mjs/)
     assert.match(line, /If the script fails[^\n]*spawn every agent in `reviewers`/)
   })
@@ -421,7 +423,7 @@ describe('plugin structure: step-4 supply-chain checks (B9; AC15)', () => {
   })
 
   it('should run supply-chain-reviewer in release stage 2 only when a manifest or lockfile changes', () => {
-    const text = body(read('skills', 'release', 'SKILL.md'))
+    const text = body(read('skills', 'release', 'review-round.md'))
     const line = text.slice(text.indexOf('Stage 2')).split('\n')[0]
     assert.match(line, /`supply-chain-reviewer`/)
     for (const f of ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']) assert.ok(line.includes(`\`${f}\``), f)
@@ -610,7 +612,7 @@ describe('plugin structure: step-4.2 mutation-test (#22, AC14, R18)', () => {
   })
 
   it('should have release stage 2 suggest mutation-test for guard, rule, check and policy paths, not gate on it', () => {
-    const release = read('skills', 'release', 'SKILL.md')
+    const release = read('skills', 'release', 'review-round.md')
     const line = release.split('\n').find((l) => l.includes('`mutation-test`'))
     assert.ok(line, 'release must mention `mutation-test`')
     for (const p of ['*rules*.mjs', '*checks*.mjs', '*policy*.mjs', '*guard*.mjs', 'governance.askPaths']) assert.ok(line.includes(p), p)
@@ -740,7 +742,7 @@ describe('plugin structure: pre-plan checklist (ESP-66; spec R6, R7, R8, AC6, AC
 
 describe('plugin structure: batch decisions (ESP-33; spec AC1–AC5)', () => {
   const approve = () => body(read('skills', 'approve-plan', 'SKILL.md'))
-  const release = () => body(read('skills', 'release', 'SKILL.md'))
+  const release = () => body(read('skills', 'release', 'review-round.md'))
 
   it('should batch pre-flight decisions in approve-plan with a recommended default, unless decisions.batch is false (AC1)', () => {
     assert.match(approve(), /one question/i)
@@ -792,10 +794,11 @@ describe('plugin structure: release metadata', () => {
   })
 
   it('should keep the version bump steps in the release skill, in order (ESP-23 AC6)', () => {
-    const release = body(read('skills', 'release', 'SKILL.md'))
-    const steps = [/scripts\/next-version\.mjs/, /wait for the user to confirm or override the level/, /runs the `verify` gate with no reviewer round/, /`chore\(release\): <next>` PR into the base branch/, /Once that PR has merged, promote and tag/, /phase `release`/]
-    let from = release.indexOf('## 3. Release')
-    assert.notEqual(from, -1, 'release section')
+    const release = releaseFile('version-bump.md')
+    const steps = [/scripts\/next-version\.mjs/, /wait for the user to confirm or override the level/, /runs the `verify` gate with no reviewer round/, /`chore\(release\): <next>` PR into the base branch/, /Once that PR has merged, promote and tag/]
+    const main = body(read('skills', 'release', 'SKILL.md'))
+    assert.match(main.slice(main.indexOf('## 3. Release')), /follow `version-bump\.md` before promotion[\s\S]*phase `release`/)
+    let from = 0
     for (const step of steps) {
       const at = release.slice(from).search(step)
       assert.notEqual(at, -1, `missing or out of order: ${step}`)
@@ -809,8 +812,9 @@ describe('plugin structure: release metadata', () => {
   })
 
   it('should assign the docs-set version before promotion, with the verify-only bump path (ESP-153; AC7)', () => {
-    const release = body(read('skills', 'release', 'SKILL.md'))
-    const docs = release.slice(release.indexOf('**Docs-set version'), release.indexOf('Run `release-steps` with phase `release`'))
+    const docs = releaseFile('docs-version.md')
+    const main = body(read('skills', 'release', 'SKILL.md'))
+    assert.match(main.slice(main.indexOf('## 3. Release')), /follow `docs-version\.md` before promotion[\s\S]*phase `release`/)
     assert.match(docs, /scripts\/doc-versions\.mjs/)
     assert.match(docs, /`after` command/)
     assert.match(docs, /runs the `verify` gate with no reviewer round/)
@@ -919,7 +923,7 @@ describe('plugin structure: review and release efficiency (ESP-11, 39, 42, 43, 4
 
   // One release rule: the bullet that starts with the bold label.
   const rule = (label) => {
-    const line = release().split('\n').find((l) => l.includes(`**${label}:**`))
+    const line = releaseFile('review-round.md').split('\n').find((l) => l.includes(`**${label}:**`))
     assert.ok(line, `release must have a "${label}" rule`)
     return line
   }
@@ -1061,7 +1065,7 @@ describe('plugin structure: fewer approval rounds (spec 2026-11-07-permission-pr
 
   it('should log settled FLAGs with their SD number and leave them out of the decision (AC2)', () => {
     assert.match(skill('approve-plan'), /settled by SD-n"[^\n]*Change log with its SD number[^\n]*leave it out of the batched decision/)
-    assert.match(skill('release'), /settled by SD-n"[^\n]*Change log with its SD number[^\n]*leave it out of the question/)
+    assert.match(releaseFile('review-round.md'), /settled by SD-n"[^\n]*Change log with its SD number[^\n]*leave it out of the question/)
   })
 
   it('should ship SD-1, the wording-only rule, in the template and in this repo (AC2)', () => {
@@ -1086,12 +1090,12 @@ describe('plugin structure: fewer approval rounds (spec 2026-11-07-permission-pr
 
   it('should say what every 5-files or 5-paths rule counts (AC4, R8)', () => {
     for (const s of ['release', 'approve-plan']) {
-      const lines = skill(s).split('\n').filter((l) => /\b5 (production-code )?(files|paths)\b/.test(l))
+      const lines = (s === 'release' ? releaseFile('review-round.md') : skill(s)).split('\n').filter((l) => /\b5 (production-code )?(files|paths)\b/.test(l))
       assert.ok(lines.length > 0, s)
       for (const l of lines) assert.match(l, /count/i, `${s}: ${l.slice(0, 60)}`)
     }
-    assert.match(skill('release'), /\*\*In parallel:\*\*[^\n]*counting every file/)
-    assert.match(skill('release'), /\*\*Models:\*\*[^\n]*counting every file/)
+    assert.match(releaseFile('review-round.md'), /\*\*In parallel:\*\*[^\n]*counting every file/)
+    assert.match(releaseFile('review-round.md'), /\*\*Models:\*\*[^\n]*counting every file/)
     // ESP-152: the file-count rule moved to the "Without planning.sensitivePaths" bullet under **Model:**.
     assert.match(skill('approve-plan'), /\*\*Without `planning\.sensitivePaths`:\*\*[^\n]*counting every path/)
   })
@@ -1158,9 +1162,10 @@ describe('plugin structure: Jira events and transport (spec 2026-11-09-speed-bat
     // R4: testingComplete waits for the reviews too, so verify only reports the ready keys and release fires it.
     assert.match(verify, /8\. \*\*Jira tracker only:\*\* make no `testingComplete` move here/)
     assert.match(verify, /ready for it: only when step 3's result is \*\*Gate: PASS\*\*[^\n]*every AC `shown`/)
+    assert.match(releaseFile('jira.md'), /\*\*Jira tracker only, after the review round and the final evidence check:\*\* fire `testingComplete`[^\n]*no blocking finding is open/)
     const release = body(read('skills', 'release', 'SKILL.md'))
-    const round = release.indexOf('**Decisions:** after stage 2')
-    const fired = release.search(/\*\*Jira tracker only, after the review round and the final evidence check:\*\* fire `testingComplete`[^\n]*no blocking finding is open/)
+    const round = release.indexOf('**Review round:**')
+    const fired = release.search(/after the round and the final evidence check, fire `testingComplete` as `jira\.md` says/)
     assert.ok(round > -1 && fired > round && fired < release.indexOf('5. Close and archive the plan'), 'release fires testingComplete after the review round, before the commit')
     assert.doesNotMatch(verify, /`verified`|event verified/)
   })
@@ -1171,7 +1176,7 @@ describe('plugin structure: Jira events and transport (spec 2026-11-09-speed-bat
     const released = steps.slice(steps.indexOf('## Released tickets (phase `release-jira`'))
     assert.match(released, /each key the arguments confirm, fire `released`/)
     assert.doesNotMatch(steps.slice(0, steps.indexOf('## Released tickets')), /fire `released`/)
-    assert.match(skill('release'), /Ask the user once to confirm the list, then run phase `release-jira`/)
+    assert.match(releaseFile('jira.md'), /Ask the user once to confirm the list, then run phase `release-jira`/)
   })
 
   it('should tell the connector path the walk order and the no-backwards rule (AC5)', () => {
@@ -1236,9 +1241,10 @@ describe('plugin structure: fewer prompts (ESP-154, ESP-155, ESP-156)', () => {
 
   it('should point every approval step at the review page (ESP-154; AC1)', () => {
     // to-spec asks nothing: to-tickets shows the spec and its tickets on one page.
-    for (const s of ['clarify', 'approve-plan', 'to-tickets', 'release']) {
+    for (const s of ['clarify', 'approve-plan', 'to-tickets']) {
       assert.match(read('skills', s, 'SKILL.md'), /templates\/review-page\.md/, s)
     }
+    assert.match(releaseFile('review-round.md'), /templates\/review-page\.md/, 'release')
   })
 
   it('should default to trusted plan edits and this session\'s scratchpad (ESP-155, ESP-156)', () => {
@@ -1266,5 +1272,26 @@ describe('plugin structure: output level (ESP-167 AC4)', () => {
 
   it('should keep review pages in full detail whatever output.level is', () => {
     assert.match(read('templates', 'review-page.md'), /full detail[^\n]*whatever[^\n]*`output\.level`/i)
+  })
+})
+
+describe('plugin structure: release sections the config turns on (ESP-176; spec R6, AC7)', () => {
+  const main = () => body(read('skills', 'release', 'SKILL.md'))
+
+  it('should keep the release skill under 10 KB, counted with LF line endings', () => {
+    const size = Buffer.byteLength(read('skills', 'release', 'SKILL.md').replace(/\r\n/g, '\n'))
+    assert.ok(size < 10240, `skills/release/SKILL.md is ${size} bytes`)
+  })
+
+  for (const [key, file] of [['`tickets.tracker` is `"jira"`', 'jira.md'], ['`git.versionFiles` is listed', 'version-bump.md'], ['`docVersions` is listed', 'docs-version.md']]) {
+    it(`should name ${file} on the line of the config key that needs it`, () => {
+      assert.ok(main().split('\n').includes(`- ${key}: \`${file}\``), key)
+      assert.ok(releaseFile(file).length > 200, `${file} holds the section`)
+    })
+  }
+
+  it('should read every section when the config can\'t be read, and the review round before any reviewer', () => {
+    assert.match(main(), /When the config can't be read or parsed, read all three/)
+    assert.match(main(), /before you spawn any reviewer, read `\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/release\/review-round\.md`/)
   })
 })

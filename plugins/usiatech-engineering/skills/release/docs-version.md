@@ -1,0 +1,7 @@
+# Release: docs-set version (`docVersions`)
+
+- **Docs-set version (repos that list `docVersions`, ESP-153):** feature PRs add their changelog row with the `unreleased` marker (default `Unreleased`) and leave the version files alone; the release assigns the versions, before promotion.
+  1. On the bump branch (the semver bump branch when there is one, so both go in one bump PR; otherwise a `chore/docs-version-<date>` branch off the up-to-date base branch), run `node "${CLAUDE_PLUGIN_ROOT}/scripts/doc-versions.mjs"` from the repo root. It gives each `unreleased` row the next version in table order with today's date, sets each version file to the last one, and prints JSON. `{"enabled":false}` or no `assigned` versions in any set means there is nothing to do. A non-zero exit stops the release: show its message.
+  2. Run each set's `after` command, when there is one, and add the files it changed.
+  3. A bump PR whose diff touches only those rows' Version and Date cells, the version strings in the version files, the `after` outputs and (with a semver bump) the semver lines in step 6 of `version-bump.md` runs the `verify` gate with no reviewer round, and says so in the PR. Read the diff to confirm it; any other diff gets the full review in `SKILL.md` section 1.
+  4. Without a semver bump, open one `chore(release): docs <last version>` PR through `release-steps` phases `commit` and `merge`, then promote as `SKILL.md` section 3 says.
