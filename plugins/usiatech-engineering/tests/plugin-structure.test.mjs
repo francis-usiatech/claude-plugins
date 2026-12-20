@@ -1285,7 +1285,7 @@ describe('plugin structure: release sections the config turns on (ESP-176; spec 
 
   for (const [key, file] of [['`tickets.tracker` is `"jira"`', 'jira.md'], ['`git.versionFiles` is listed', 'version-bump.md'], ['`docVersions` is listed', 'docs-version.md']]) {
     it(`should name ${file} on the line of the config key that needs it`, () => {
-      assert.ok(main().split('\n').includes(`- ${key}: \`${file}\``), key)
+      assert.ok(main().split(/\r?\n/).includes(`- ${key}: \`${file}\``), key)
       assert.ok(releaseFile(file).length > 200, `${file} holds the section`)
     })
   }

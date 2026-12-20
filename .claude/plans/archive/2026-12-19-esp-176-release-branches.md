@@ -72,3 +72,4 @@
 ## Final status
 - Shipped. Branch: `feat/esp-176-release-branches`.
 - AC1: shown. AC2: shown. AC3: shown. AC4: shown, with the accepted departures in the Change log. Final gate tree `3aa01b875d6bf228d0705ac1d1fb86eef8ad0b32`, 2026-12-20T03:26:20Z.
+- 2026-12-19: after the PR opened, Windows CI failed three new tests on CRLF checkouts; fixed in the test (split on \r?\n), with a governance-only re-review.
