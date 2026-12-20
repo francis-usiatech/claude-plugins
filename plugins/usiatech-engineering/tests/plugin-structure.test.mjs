@@ -36,6 +36,7 @@ describe('plugin structure: skills', () => {
 const AGENT_MODELS = {
   'convention-reviewer': 'sonnet',
   'governance-reviewer': 'opus',
+  'release-runner': 'sonnet',
   'security-reviewer': 'opus',
   'silent-failure-reviewer': 'sonnet',
   'supply-chain-reviewer': 'sonnet',
@@ -49,13 +50,13 @@ describe('plugin structure: agents', () => {
       assert.equal(fm.name, a)
       assert.equal(fm.model, AGENT_MODELS[a], `${a} model`)
       // ESP-122: Write is only for the report file in the scratchpad (instruction-only limit).
-      assert.match(fm.tools || '', /"Write"/, `${a} needs Write for its report file`)
+      if (reviewers.includes(a)) assert.match(fm.tools || '', /"Write"/, `${a} needs Write for its report file`)
       for (const t of ['Edit', 'MultiEdit', 'NotebookEdit']) {
         assert.ok(!new RegExp(`"${t}"`).test(fm.tools || ''), `${a} must not have ${t}`)
       }
     })
 
-    it(`should cap agent "${a}" replies and send the full report to the scratchpad`, () => {
+    if (reviewers.includes(a)) it(`should cap agent "${a}" replies and send the full report to the scratchpad`, () => {
       const text = body(read('agents', `${a}.md`))
       assert.match(text, /\*\*Reply size:\*\*/)
       assert.match(text, /session scratchpad/)
@@ -97,18 +98,27 @@ describe('plugin structure: references', () => {
   })
 
   // ESP-118: a forked skill runs as a subagent without session history; background: false keeps every tool.
-  for (const s of ['verify', 'release-steps']) {
+  for (const [s, agent] of [['verify', 'general-purpose'], ['release-steps', 'usiatech-engineering:release-runner']]) {
     it(`should run "${s}" as a forked foreground subagent that returns decisions as a list`, () => {
       const text = read('skills', s, 'SKILL.md')
       const fm = frontmatter(text)
       assert.equal(fm.context, 'fork')
-      assert.equal(fm.agent, 'general-purpose')
+      assert.equal(fm.agent, agent)
       assert.equal(fm.background, 'false')
       assert.match(body(text), /no session history/)
       assert.match(body(text), /open decisions as a list/i)
       assert.match(body(text), /never ask the user yourself/i)
     })
   }
+
+  // ESP-174: the fork loads only what its steps use; a whole MCP server or a wildcard would load every schema.
+  it('should give release-runner only Bash, Read and named Jira tools for both connectors', () => {
+    const tools = JSON.parse(frontmatter(read('agents', 'release-runner.md')).tools)
+    const jira = (server, names) => names.map((n) => `mcp__${server}__${n}`)
+    assert.deepEqual(tools, ['Bash', 'Read',
+      ...jira('claude_ai_Atlassian_MCP', ['getAccessibleAtlassianResources', 'getJiraIssue', 'transitionJiraIssue', 'addOrEditJiraIssueComment', 'executeRead']),
+      ...jira('plugin_design_atlassian', ['getAccessibleAtlassianResources', 'getJiraIssue', 'transitionJiraIssue', 'addCommentToJiraIssue', 'getTransitionsForJiraIssue'])])
+  })
 
   // ESP-144: release-steps is mechanical; verify judges acceptance criteria, so it stays on the session model.
   it('should run release-steps on sonnet and leave verify on the session model', () => {
