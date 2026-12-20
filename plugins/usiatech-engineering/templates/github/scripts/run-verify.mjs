@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Runs the same verification gate as the local `verify` skill, from .claude/engineering.json.
-// Env: BASE_REF. Entries: { name, run, when?: [path prefixes], unless?: [globs], expectNoDiff?: [paths] }
+// Env: BASE_REF, and for a CI job that runs one part (ESP-179): VERIFY_SCOPE=main for the `verify` steps only, or
+// VERIFY_SUITE=<name> for one `verifyConditional` step. With neither, everything selected runs. Entries: { name, run, when?: [path prefixes], unless?: [globs], expectNoDiff?: [paths] }
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, existsSync, appendFileSync } from 'node:fs'
 import path from 'node:path'
@@ -21,7 +22,14 @@ const changed = base ? execFileSync('git', ['-c', 'core.quotePath=false', 'diff'
 // skip every npm step and pass (R6). govRoot is the base-branch checkout.
 const hasPkg = existsSync('package.json') || existsSync(path.join(govRoot, 'package.json'))
 // The same selection as the local gate (ESP-160): a `when` prefix match that no `unless` glob excludes.
-const steps = [...(cfg.verify || []), ...(cfg.verifyConditional || []).filter((s) => skipReason(s, changed) === null)]
+const { VERIFY_SCOPE: scope, VERIFY_SUITE: suite } = process.env
+if (scope && scope !== 'main') {
+  console.error(`VERIFY_SCOPE can only be "main", not "${scope}".`)
+  process.exit(1)
+}
+const conditional = (cfg.verifyConditional || []).filter((s) => skipReason(s, changed) === null)
+// A named suite was picked by ci-plan.mjs from this same config, so one that isn't there is an error, not a pass.
+const steps = suite ? (cfg.verifyConditional || []).filter((s) => s.name === suite) : [...(cfg.verify || []), ...(scope === 'main' ? [] : conditional)]
 
 // A missing or empty config must not report a pass. Without this, an absent
 // engineering.json yields zero steps and the gate reports PASS having run nothing.

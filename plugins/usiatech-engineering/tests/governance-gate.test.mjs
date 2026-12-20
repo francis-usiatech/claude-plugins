@@ -174,3 +174,25 @@ describe('governance-gate: GitHub API errors', () => {
     }
   })
 })
+
+describe('governance-gate: planned suites (ESP-179)', () => {
+  const needs = (suites, suite, plan = 'success') => ({ ...allGreen, 'ci-plan': { result: plan, outputs: { suites } }, 'conditional-suite': { result: suite } })
+  const gate = (n) => runGate({ needs: n, pages: [[verdictComment('PASS')]] })
+
+  it('should pass when the planned suites succeeded, or none were planned', async () => {
+    for (const n of [needs('["db"]', 'success'), needs('[]', 'skipped')]) assert.equal((await gate(n)).code, 0, JSON.stringify(n))
+  })
+
+  for (const [what, n] of [
+    ['a suite failed', needs('["db"]', 'failure')],
+    ['a suite was cancelled', needs('["db"]', 'cancelled')],
+    ['planned suites were skipped', needs('["db"]', 'skipped')],
+    ['the planning job failed', needs('[]', 'skipped', 'failure')],
+    ['the planning job gave no readable list', needs(undefined, 'skipped')],
+  ]) {
+    it(`should fail when ${what}`, async () => {
+      const r = await gate(n)
+      assert.equal(r.code, 1, r.stdout)
+    })
+  }
+})

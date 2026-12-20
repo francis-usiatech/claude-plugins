@@ -2,7 +2,7 @@
 name: release-steps
 description: Runs the mechanical steps of a release in a forked subagent (commit, push and PR; merge and the Jira merged update; merge to the release branch, tag and the Jira released update; branch clean-up) and returns a short summary. Called by the release skill after its reviews pass, with the phase and the paths of the commit message and PR body files as the argument; not for direct use.
 context: fork
-agent: general-purpose
+agent: usiatech-engineering:release-runner
 background: false
 model: sonnet
 ---
@@ -38,17 +38,17 @@ Repo `AGENTS.md` rules win on conflict.
   - Add the comment even when the move failed, or moved nothing because no `merged` status is configured. Report both.
 
 ## Release (phase `release`, only when the user asked)
-1. Confirm CI is green on the base branch. Merge base → release branch.
-2. Tag with the configured format. For `DDMMMYYYY-XX`, use the date in upper-case (e.g. `12JAN2027`) plus a two-digit sequence for that day. Check `git tag -l` to pick the next number. For `vX.Y.Z`, use the version the merged bump PR wrote to the files in `git.versionFiles`; if those files disagree, or that tag already exists, stop and report it.
+1. Confirm CI is green on the base branch, and bring the local base branch up to date with `origin`.
+2. Tag with the configured format: `scripts/release-git.mjs promote` (step 3) merges base → release branch and tags it. For `DDMMMYYYY-XX` it uses the date plus a two-digit sequence for that day (e.g. `12JAN2027-01`). For `vX.Y.Z`, use the version the merged bump PR wrote to the files in `git.versionFiles`; the script stops if those files disagree or that tag already exists. Run it only after the previous tag is known (the two points below).
    - **Jira tracker only, `git.tagFormat` of `vX.Y.Z`:** before creating the tag, take the previous one from `previousTag` in the output of `node "${CLAUDE_PLUGIN_ROOT}/scripts/next-version.mjs"`, because `git describe` misses tags the current branch can't reach. A non-zero exit is a failure: report it, and don't guess a tag.
    - **Jira tracker only, any other tag format:** before creating the tag, find the previous one with `git describe --tags --abbrev=0`. If git says "No names found", there's no earlier tag, and step 4 below scans the whole history. Any other error is a failure: report it, and don't guess a tag.
-3. Push the branch and tag. Follow the repo's deploy runbook: migrations as a separate step before switching; smoke-test staging, then production; check the status page and health endpoints.
+3. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/release-git.mjs" promote`. It merges and tags locally and prints `{"tag": …, "run": [<push command>]}`. A non-zero exit stops the release: report its message. Then run each command in `run` as its own Bash call, and stop at the first that fails. After a failed push nothing is published; report it, since a rerun of `promote` stops and names the commands that push or drop the local merge and tag. Follow the repo's deploy runbook: migrations as a separate step before switching; smoke-test staging, then production; check the status page and health endpoints.
 4. **Jira tracker only:** mark the released tickets. Skip this step when `jira.statuses` in the `check` output has no `released`, and say so.
    - From a POSIX shell (Git Bash on Windows; a PowerShell 5.1 redirect writes UTF-16, which `keys` refuses with exit 2), run `git log "<previous tag>..<new tag>" --format=%B > "<file>"`, or `git log "<new tag>" --format=%B > "<file>"` with no previous tag. The file goes in the session scratchpad.
    - Check that `git log` exited 0. If it didn't, stop this step and report the failure; an empty file from a failed `git log` would read as "no tickets".
    - Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/jira-tracker.mjs" keys --messages-file "<file>"`. It prints the project's keys found in the commit subjects and bodies.
    - Return the list as an open decision, with the new tag and the previous tag: the user may drop keys that are only mentioned, such as a "Follow-up: ESP-61" line. Stop here; phase `release-jira` moves the confirmed keys and cleans up.
-5. Clean up: after the branch has merged through base and release, delete it **locally and on the remote** (`git branch -d`, `git push origin --delete`). When step 4 returned keys, leave this to phase `release-jira`.
+5. Clean up: after the branch has merged through base and release, delete it **locally and on the remote**. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/release-git.mjs" cleanup --branch <branch>`: it deletes the local branch once the pushed release branch holds it, and prints the `git push origin --delete` command in `run`. Run that as its own Bash call. A non-zero exit deletes nothing: report it. When step 4 returned keys, leave this to phase `release-jira`.
 
 ## Released tickets (phase `release-jira`, Jira tracker only)
 The `release` phase has already merged, tagged and pushed. Never merge, tag or push in this phase.

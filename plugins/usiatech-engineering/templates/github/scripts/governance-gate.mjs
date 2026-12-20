@@ -19,6 +19,24 @@ const result = (j) => needs[j]?.result
 
 if (result('governance-checks') !== 'success') problems.push(`Deterministic governance checks: ${result('governance-checks') || 'missing'}.`)
 if (!['success', 'skipped'].includes(result('verify-gate'))) problems.push(`Verify gate: ${result('verify-gate') || 'missing'}.`)
+
+// ESP-179: a workflow with a planning job runs each conditional suite on its own. A plan that failed or can't be read,
+// or a planned suite that didn't succeed (skipped included), fails the gate. An older workflow has neither job.
+if (needs['ci-plan']) {
+  if (result('ci-plan') !== 'success') problems.push(`CI planning job: ${result('ci-plan') || 'missing'}.`)
+  else {
+    let suites = null
+    try {
+      suites = JSON.parse(needs['ci-plan'].outputs?.suites)
+    } catch {
+      // reported below, as an unreadable list
+    }
+    if (!Array.isArray(suites)) problems.push('CI planning job: its list of suites could not be read.')
+    else if (suites.length ? result('conditional-suite') !== 'success' : ['failure', 'cancelled'].includes(result('conditional-suite'))) {
+      problems.push(`Conditional suites (${suites.join(', ')}): ${result('conditional-suite') || 'missing'}.`)
+    }
+  }
+}
 if (['failure', 'cancelled'].includes(result('ai-governance-review'))) problems.push(`AI governance review job: ${result('ai-governance-review')}.`)
 
 // A review skipped by an opt-out (GOVERNANCE_AI_REVIEW=off in any case, as GitHub compares it; draft or fork PR)

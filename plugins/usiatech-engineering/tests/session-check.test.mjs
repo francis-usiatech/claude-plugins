@@ -86,6 +86,13 @@ describe('session-check: context advisory (ESP-121)', () => {
   it('should print nothing when there is no transcript', () => {
     assert.equal(contextAdvisory({ ...setup(), threshold: 300000 }), null)
   })
+
+  it('should print nothing in an unattended session, which gets the handoff advice instead (ESP-177)', () => {
+    const s = setup()
+    transcript(s.projectsDir, s.cwd, 'sess-u', 350000)
+    writeFileSync(path.join(s.markerDir(), 'handoff-sess-u.json'), JSON.stringify({ unattended: true }))
+    assert.equal(contextAdvisory({ ...s, threshold: 300000 }), null)
+  })
 })
 
 describe('session-check: threshold from the base branch (ESP-121 AC1)', () => {

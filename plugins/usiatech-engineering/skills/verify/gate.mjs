@@ -2,7 +2,8 @@
 // Runs the repo's verification gate for the local `verify` skill (ESP-44): the fake-pass check first (ESP-158), then
 // the `verify` steps of .claude/engineering.json and the `verifyConditional` steps a changed file selects (a `when`
 // prefix match no `unless` glob excludes, ESP-160), every non-slow step before any `"slow": true` one. Prints one
-// line per step, in the order they ran, with its real exit code and ends with `Gate: PASS` or `Gate: FAIL`.
+// line per step, in run order, with its real exit code and ends with `Gate: PASS` or `Gate: FAIL`. Consecutive
+// `"parallel": true` steps run together, up to the CPU count (ESP-178); the others run one at a time.
 // Each full run records the tree hash it checked and the steps that passed, in the repo's git folder (ESP-162):
 // --resume at the same tree and config reuses the passed steps, and --rerun-fix (only with `"verifyRerun":
 // "fix-diff"`, ESP-161) reruns the `verify` steps, the fake-pass check and the conditional steps a fix selects since
@@ -36,6 +37,7 @@ import { hasControlChar, isPathPrefix } from '../../templates/github/scripts/gov
 import { isPlainObject, isNonEmptyString } from '../../templates/github/scripts/workflow-rules.mjs'
 import { editDistance } from '../../templates/github/scripts/supply-chain-rules.mjs'
 import { isDocsOnly, instructionImports } from './docs-only.mjs'
+import { gitList, changedFiles, isRef, baseBranchOf, resolveBase, coversBranch } from './changed-files.mjs'
 
 const FAKE_PASS_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../templates/github/scripts/fake-pass-check.mjs')
 const FAKE_PASS_NAME = 'fake-pass check'
@@ -44,102 +46,6 @@ const STEP_LIST_KEYS = ['verify', 'verifyConditional', 'verifyIterate']
 const RERUN_FIX_DIFF = 'fix-diff'
 // A key this many edits from a step-list key (case aside) is taken as a misspelling of it.
 const NEAR_MISS_EDITS = 2
-
-// The two helpers below repeat what templates/github/scripts/fake-pass-check.mjs does. That file is a CI template
-// repos copy, and it keeps these two to itself, so the list is rebuilt here rather than imported.
-// -z keeps non-ASCII and unusual paths unquoted.
-const gitList = (cwd, args) => execFileSync('git', [...args, '-z'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 })
-  .split('\0').filter(Boolean)
-
-// The files `verify` treats as changed: the diff against `base` (HEAD, or the merge-base for the full gate) plus
-// untracked files, relative to the repo root. The diff is with the working tree, so uncommitted changes count too.
-// A rename is listed as its old and its new path, so a file moved out of a folder still counts as a change there.
-const changedFiles = (root, base) => [...gitList(root, ['diff', '--name-only', '--no-renames', base]), ...gitList(root, ['ls-files', '--others', '--exclude-standard'])]
-
-// A ref that starts with a dash would reach git as an option, and one with a control character can't be printed.
-const isRef = (ref) => isNonEmptyString(ref) && !ref.startsWith('-') && !hasControlChar(ref) && !/\s/.test(ref)
-
-// The branch the full gate compares with (ESP-55): `--base <ref>`, else git.baseBranch, else develop.
-const baseBranchOf = (cfg) => {
-  const git = cfg.git ?? {}
-  if (!isPlainObject(git)) throw new Error('.claude/engineering.json "git" is not an object.')
-  if (git.baseBranch === undefined) return 'develop'
-  if (!isRef(git.baseBranch)) throw new Error('.claude/engineering.json "git.baseBranch" must be a branch name.')
-  return git.baseBranch
-}
-
-const mergeBase = (root, ref) => execFileSync('git', ['merge-base', 'HEAD', ref], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-
-// Whether commit `a` is an ancestor of commit `b`. git exits 1 for "no"; both are commits merge-base just printed, so
-// any other failure is also read as "no", and the caller keeps the local branch's merge-base.
-const isAncestor = (root, a, b) => {
-  try {
-    execFileSync('git', ['merge-base', '--is-ancestor', a, b], { cwd: root, stdio: 'ignore' })
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * The commit the full gate compares with: the merge-base of HEAD and `ref` or `origin/<ref>`, whichever is newer, since
- * a local branch can be behind the one the work was cut from. When neither resolves, HEAD, with a note that says so, so
- * the gate still runs; a base the user named with --base (`explicit`) that can't be found stops the gate instead.
- * @returns {{ commit: string, note: string, resolved: boolean }} resolved is false on the HEAD fallback
- */
-const resolveBase = (root, ref, { explicit = false } = {}) => {
-  const found = []
-  const errors = []
-  for (const candidate of [ref, `origin/${ref}`]) {
-    try {
-      found.push({ candidate, commit: mergeBase(root, candidate) })
-    } catch (e) {
-      errors.push((e.stderr || e.message).replace(/\s+/g, ' ').trim())
-    }
-  }
-  if (found.length) {
-    const [first, second] = found
-    const best = second && second.commit !== first.commit && isAncestor(root, first.commit, second.commit) ? second : first
-    return { commit: best.commit, note: `Base: merge-base with ${printable(best.candidate)} (${best.commit.slice(0, 7)})`, resolved: true }
-  }
-  const why = errors.filter(Boolean).join('; ')
-  const missing = `could not find "${printable(ref)}" or "origin/${printable(ref)}"${why ? ` (${printable(why)})` : ''}`
-  if (explicit) throw new Error(`--base ${missing}.`)
-  return { commit: 'HEAD', note: `Base: ${missing}, so changed files are compared with HEAD.`, resolved: false }
-}
-
-const gitOk = (root, args) => {
-  try {
-    execFileSync('git', args, { cwd: root, stdio: 'ignore' })
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * Whether the changed-file list covers every change on the branch, so a docs-only verdict can be trusted. Only the
- * configured base branch qualifies, and only from another branch: a `--base` ref, a fallback to HEAD, a ref that is no
- * branch (`@`, `HEAD~0`, a commit) or the current branch itself gives a merge-base at HEAD that hides committed code.
- * A detached HEAD, or a local base moved onto unpushed work (`git branch -f develop HEAD`), is not trusted either.
- * On any doubt the answer is no, so the gate runs.
- */
-const coversBranch = (root, ref, { resolved, explicit, commit }) => {
-  if (!resolved || explicit) return false
-  const hasRemote = gitOk(root, ['show-ref', '--verify', '--quiet', `refs/remotes/origin/${ref}`])
-  if (!hasRemote && !gitOk(root, ['show-ref', '--verify', '--quiet', `refs/heads/${ref}`])) return false
-  let current
-  try {
-    current = execFileSync('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-  } catch {
-    return false // detached HEAD (or symbolic-ref failed): the branch's own commits can't be told apart
-  }
-  // Branch names compare without case: on Windows `Develop` checks out `develop`.
-  const lower = current.toLowerCase()
-  if (lower === ref.toLowerCase() || lower === `origin/${ref}`.toLowerCase()) return false
-  // With a remote base, the merge-base must already be on it, so local commits moved onto the base still count.
-  return !hasRemote || isAncestor(root, commit, `origin/${ref}`)
-}
 
 // The operator that chains a second command onto the first, or null (ESP-53). A chained command reports only the last
 // command's status, so an earlier failure would pass: `;`, a single `&`, `||` (which turns a failure into a pass) and
@@ -187,6 +93,9 @@ const checkSteps = (steps, key, needsWhen) => {
     }
     // ESP-158: a slow step runs after every non-slow one.
     if (s.slow !== undefined && typeof s.slow !== 'boolean') throw new Error(`.claude/engineering.json "${key}": the "slow" of step "${printable(s.name)}" must be true or false.`)
+    // ESP-178: several steps running at once can't be told apart in a diff, so a changed file couldn't be blamed.
+    if (s.parallel !== undefined && typeof s.parallel !== 'boolean') throw new Error(`.claude/engineering.json "${key}": the "parallel" of step "${printable(s.name)}" must be true or false.`)
+    if (s.parallel && s.expectNoDiff?.length) throw new Error(`.claude/engineering.json "${key}": step "${printable(s.name)}" can't have both "parallel" and "expectNoDiff". Remove "parallel".`)
     // ESP-160: globs in the same spelling as `when` prefixes; only a step selected by `when` can have exclusions.
     // A glob matches whole paths, so a folder-style "web/live/" would match no file: it must be "web/live/**".
     if (s.unless !== undefined && !(needsWhen && Array.isArray(s.unless) && s.unless.length && s.unless.every((g) => isPathPrefix(g) && !g.endsWith('/')))) {
@@ -196,9 +105,9 @@ const checkSteps = (steps, key, needsWhen) => {
     }
   }
   // Only the keys the runner reads are kept, so no other key in the config can pass for the runner's own `skipped`.
-  return steps.map(({ name, run, when, unless, slow = false, timeoutMs = DEFAULT_STEP_TIMEOUT_MS, expectNoDiff = [] }) => (needsWhen
-    ? { name, run, when, ...(unless && { unless }), slow, timeoutMs, expectNoDiff }
-    : { name, run, slow, timeoutMs, expectNoDiff }))
+  return steps.map(({ name, run, when, unless, slow = false, parallel = false, timeoutMs = DEFAULT_STEP_TIMEOUT_MS, expectNoDiff = [] }) => (needsWhen
+    ? { name, run, when, ...(unless && { unless }), slow, parallel, timeoutMs, expectNoDiff }
+    : { name, run, slow, parallel, timeoutMs, expectNoDiff }))
 }
 
 // ESP-158: every non-slow step before any slow one, in config order inside each group.

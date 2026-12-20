@@ -96,3 +96,38 @@ describe('run-verify', () => {
     assert.match(r.summary, /real tests/)
   })
 })
+
+describe('run-verify: one scope per CI job (ESP-179)', () => {
+  const config = { verify: [ok('base')], verifyConditional: [{ ...fail('rls'), when: ['packages/db/'] }, { ...ok('web'), when: ['apps/web/'] }] }
+  const run = (env) => {
+    const repo = makeRepo({ headFiles: { 'packages/db/a.sql': 'x', 'apps/web/a.tsx': 'x' } })
+    return runNode(path.join(makeGovTree(config), 'run-verify.mjs'), { cwd: repo, env: { BASE_REF: 'develop', ...env } })
+  }
+
+  it('should run only the verify steps with VERIFY_SCOPE=main', async () => {
+    const r = await run({ VERIFY_SCOPE: 'main' })
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.summary, /\| base \|/)
+    assert.doesNotMatch(r.summary, /\| (rls|web) \|/)
+  })
+
+  it('should run only the named suite with VERIFY_SUITE', async () => {
+    const r = await run({ VERIFY_SUITE: 'web' })
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.summary, /\| web \|/)
+    assert.doesNotMatch(r.summary, /\| (base|rls) \|/)
+  })
+
+  it('should fail for a suite the config does not have, and for an unknown scope', async () => {
+    for (const env of [{ VERIFY_SUITE: 'nope' }, { VERIFY_SCOPE: 'everything' }]) {
+      const r = await run(env)
+      assert.equal(r.code, 1, JSON.stringify(env))
+      assert.doesNotMatch(r.summary, /Gate: PASS/)
+    }
+  })
+
+  it('should run everything with neither, as an older workflow does', async () => {
+    const r = await run({})
+    assert.match(r.summary, /\| base \|[\s\S]*\| rls \|/)
+  })
+})
