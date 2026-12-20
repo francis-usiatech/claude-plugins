@@ -6,6 +6,7 @@ import {
 } from '../../templates/github/scripts/governance-rules.mjs'
 import { CASE_INSENSITIVE_FS, NEVER_TRUSTED_DELETE_SEGMENTS, decision, fixed, bySetting } from './guard-config.mjs'
 import { realOf } from './guard-edit.mjs'
+import { tokenAt } from './shell-tokens.mjs'
 
 // A branch is targeted when it appears as a whole refspec token: `origin main`, `HEAD:main`, `refs/heads/main`,
 // optionally quoted (`"main"`, `HEAD:"main"`). Forced refspecs (`+main`) fall through to the force-push ask rule.
@@ -192,60 +193,55 @@ export const withoutDataText = (cmd, tool, shellMoved = false) => {
   let blankedOther = false // a search argument or a message
   scan: for (let i = 0; i < cmd.length;) {
     const ch = cmd[i]
+    const token = tokenAt(cmd, i, bash)
     const search = SEARCH_WORDS.includes(word)
-    if (ch === "'") {
-      const end = cmd.indexOf("'", i + 1)
-      if (end === -1) return cmd
+    if (token.type === 'single') {
+      if (!token.closed) return cmd
       const blank = search && !REDIRECT_BEFORE.test(out)
       blankedOther ||= blank
-      out += blank ? "''" : cmd.slice(i, end + 1)
+      out += blank ? "''" : cmd.slice(i, token.end)
       word ??= ''
-      i = end + 1
+      i = token.end
       continue
     }
-    if (ch === '"') {
-      let j = i + 1
-      let plain = true
-      for (; j < cmd.length && cmd[j] !== '"'; j++) {
-        if (cmd[j] === '`' || cmd.startsWith('${', j)) return cmd
-        if (cmd.startsWith('$(', j)) {
-          const message = bash && j === i + 1 && messageHeredoc(cmd, j, i, cmdStart)
-          if (!message) return cmd
-          out += `"${message.text}`
-          blankedOther = true
-          word ??= ''
-          i = message.end
-          continue scan
-        }
-        if (cmd[j] === '$') plain = false
-        if (cmd[j] === '\\' && bash) {
-          plain = false
-          j++
-        }
+    if (token.type === 'double') {
+      // A message heredoc may hold quotes of its own, so it is read before the quote's end is looked at.
+      if (bash && cmd.startsWith('$(', i + 1)) {
+        const message = messageHeredoc(cmd, i + 1, i, cmdStart)
+        if (!message) return cmd
+        out += `"${message.text}`
+        blankedOther = true
+        word ??= ''
+        i = message.end
+        continue scan
       }
-      if (j >= cmd.length) return cmd
-      const blank = search && plain && !REDIRECT_BEFORE.test(out)
+      if (!token.closed) return cmd
+      const body = cmd.slice(i + 1, token.end - 1)
+      // What expands is looked for without the escaped characters, which Bash reads as text.
+      const bare = bash ? body.replace(/\\[\s\S]/g, '_') : body
+      if (/`|\$\{|\$\(/.test(bare)) return cmd
+      const blank = search && !body.includes('$') && !(bash && body.includes('\\')) && !REDIRECT_BEFORE.test(out)
       blankedOther ||= blank
-      out += blank ? '""' : cmd.slice(i, j + 1)
+      out += blank ? '""' : cmd.slice(i, token.end)
       word ??= ''
-      i = j + 1
+      i = token.end
       continue
     }
     if (UNREADABLE.some((s) => cmd.startsWith(s, i))) return cmd
     // Security re-review: PowerShell also starts a comment after , and {, so any unquoted # there fails closed.
     if (ch === '#' && (!bash || i === 0 || /[\s;&|()]/.test(cmd[i - 1]))) return cmd
-    if (ch === '\\' && bash) {
-      out += cmd.slice(i, i + 2)
+    if (token.type === 'escape') {
+      out += cmd.slice(i, token.end)
       word ??= ''
-      i += 2
+      i = token.end
       continue
     }
-    if (cmd.startsWith('<<<', i)) {
+    if (token.type === 'herestring') {
       out += '<<<'
-      i += 3
+      i = token.end
       continue
     }
-    if (cmd.startsWith('<<', i)) {
+    if (token.type === 'heredoc') {
       const op = bash && sticky(HEREDOC_OP, cmd, i)
       if (!op) return cmd
       const eol = cmd.indexOf('\n', i) === -1 ? cmd.length : cmd.indexOf('\n', i)
@@ -373,19 +369,21 @@ export const simpleCommands = (cmd, bash) => {
   }
   for (let i = 0; i < cmd.length; i++) {
     const ch = cmd[i]
-    if (ch === "'" || ch === '"') {
-      const close = cmd.indexOf(ch, i + 1)
-      if (close === -1) return null
-      const body = cmd.slice(i + 1, close)
+    const token = tokenAt(cmd, i, bash)
+    if (token.type === 'single' || token.type === 'double') {
+      if (!token.closed) return null
+      const body = cmd.slice(i + 1, token.end - 1)
       // In bash double quotes a backslash can escape the closing quote; $ and the backtick expand in both shells.
       if (ch === '"' && (/[$`]/.test(body) || (bash && body.includes('\\')))) return null
       // Windows PowerShell 5.1 (and legacy argument passing) rebuilds a native argument with quotes, so a `\"` inside
       // single quotes reaches git as more than one argument.
       if (!bash && /["\\]/.test(body)) return null
       word = (word ?? '') + body
-      i = close
+      i = token.end - 1
       continue
     }
+    // An escape outside quotes, a heredoc or a here-string can't be split.
+    if (token.type !== 'char') return null
     if (ch === ' ' || ch === '\t') { endWord(); continue }
     // PowerShell also splits words on other whitespace (NBSP, vertical tab, form feed, U+2002), so outside quotes
     // only printable ASCII is read.
@@ -404,7 +402,7 @@ export const simpleCommands = (cmd, bash) => {
       continue
     }
     // An unquoted wildcard can expand to a file named like an option (`-O<pager>`, `--pre=<program>`).
-    if (/[\n\r`$#<{}()&*?[]/.test(ch) || (bash && ch === '\\') || (!bash && ch === '@')) return null
+    if (/[\n\r`$#<{}()&*?[]/.test(ch) || (!bash && ch === '@')) return null
     word = (word ?? '') + ch
   }
   endWord()
