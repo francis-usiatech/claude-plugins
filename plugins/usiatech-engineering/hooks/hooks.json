@@ -1,11 +1,26 @@
 {
-  "description": "Governance guard: denies catastrophic or rule-breaking actions and edits that write secrets, asks for confirmation on risky commands, likely hard-coded credentials, governance/CI/dependency files and edits outside the approved plan, and allows edits the plan covers and trusted writes without a second prompt; after each Bash command, checks any workflow file it changed; logs every decision to .claude/governance-log.jsonl. Output level: at session start and after a compaction, adds the output.level rule (low by default) to the session context.",
+  "description": "Governance guard: denies catastrophic or rule-breaking actions and edits that write secrets, asks for confirmation on risky commands, likely hard-coded credentials, governance/CI/dependency files and edits outside the approved plan, and allows edits the plan covers and trusted writes without a second prompt; after each Bash command, checks any workflow file it changed; logs every decision to .claude/governance-log.jsonl. Output level: at session start and after a compaction, adds the output.level rule (low by default) to the session context. Handoff: above session.contextAdvisoryTokens, asks for .claude/plans/active.state.md, and puts it back after a compaction in an unattended run.",
   "hooks": {
     "SessionStart": [
       {
         "matcher": "startup|resume|clear|compact",
         "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/output-level.mjs\"", "timeout": 10 }
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/output-level.mjs\"", "timeout": 10 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/handoff.mjs\"", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/handoff.mjs\"", "timeout": 10 }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/handoff.mjs\"", "timeout": 10 }
         ]
       }
     ],
