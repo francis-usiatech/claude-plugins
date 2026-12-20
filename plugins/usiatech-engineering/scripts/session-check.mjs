@@ -2,18 +2,17 @@
 // version than the newest one installed (ESP-120), and recommends a fresh session once per session when the context
 // is above session.contextAdvisoryTokens (ESP-121). Advice only: it never blocks. Node built-ins only.
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedStateDir, stateDir } from '../hooks/scripts/governance-state.mjs'
+import { kTokens, lastContextTokens, readSessionState } from '../hooks/scripts/handoff.mjs'
 import { isMainModule } from '../templates/github/scripts/main-module.mjs'
 import { isPlainObject } from '../templates/github/scripts/governance-rules.mjs'
 
 export const DEFAULT_CONTEXT_TOKENS = 300000
 export const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/
-// The last usage record sits near the end; reading only the tail keeps a long session's transcript cheap.
-const TAIL_BYTES = 4 * 1024 * 1024
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'))
 export const compareVersions = (a, b) => {
@@ -21,7 +20,6 @@ export const compareVersions = (a, b) => {
   for (let i = 1; i <= 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) - Number(y[i])
   return 0
 }
-const kTokens = (n) => `${Math.round(n / 1000)}k`
 
 /**
  * A warning naming the running and newest cached versions when the plugin at pluginRoot is older than the newest
@@ -53,36 +51,6 @@ const newestTranscript = (dir) => readdirSync(dir)
   .map((n) => ({ file: path.join(dir, n), mtime: statSync(path.join(dir, n)).mtimeMs }))
   .sort((a, b) => b.mtime - a.mtime)[0]?.file ?? null
 
-const readTail = (file) => {
-  const size = statSync(file).size
-  const length = Math.min(size, TAIL_BYTES)
-  const buf = Buffer.alloc(length)
-  const fd = openSync(file, 'r')
-  try {
-    readSync(fd, buf, 0, length, size - length)
-  } finally {
-    closeSync(fd)
-  }
-  return buf.toString('utf8')
-}
-
-// Context of the last assistant call: input plus cache write plus cache read tokens.
-const lastContextTokens = (file) => {
-  const lines = readTail(file).split('\n').reverse()
-  for (const line of lines) {
-    if (!line.includes('"usage"')) continue
-    let rec
-    try {
-      rec = JSON.parse(line)
-    } catch {
-      continue // the first line of the tail can be cut in half
-    }
-    const u = rec?.type === 'assistant' ? rec.message?.usage : null
-    if (u) return (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)
-  }
-  return null
-}
-
 /**
  * A recommendation to compact or start a fresh session when the current session's last context is above threshold,
  * or null. Shown once per session: a marker file in the folder markerDir() returns records that it was shown. It is
@@ -95,7 +63,10 @@ export const contextAdvisory = ({ projectsDir, cwd, threshold, markerDir }) => {
   const tokens = lastContextTokens(file)
   if (tokens == null || tokens <= threshold) return null
   const folder = markerDir()
-  const marker = path.join(folder, `session-check-${path.basename(file, '.jsonl')}.context`)
+  const session = path.basename(file, '.jsonl')
+  // An unattended run suggests no new session (ESP-177): the handoff hook gives its own advice.
+  if (readSessionState(folder, session).unattended) return null
+  const marker = path.join(folder, `session-check-${session}.context`)
   if (existsSync(marker)) return null
   writeFileSync(marker, new Date().toISOString())
   return `This session's context is ${kTokens(tokens)}, above the ${kTokens(threshold)} advisory threshold. Compact, or save the session and continue in a fresh session, before the review round: every call re-reads the whole context.`

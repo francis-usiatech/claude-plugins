@@ -64,7 +64,7 @@
     "$comment": "Optional model per reviewer agent, keyed by agent name: \"sonnet\", \"opus\", \"haiku\" or \"inherit\" (the session's model). Read from the base branch. A reviewer with no entry runs on its agent file's model: sonnet for convention, silent-failure, supply-chain and workflow reviewers, opus for governance and security. E.g. {\"security-reviewer\": \"sonnet\"}."
   },
   "session": {
-    "$comment": "Advice from scripts/session-check.mjs at the start of release and approve-plan. contextAdvisoryTokens (default 300000, a positive whole number) is the context size above which it recommends compacting or a fresh session, once per session. Read from the base branch.",
+    "$comment": "Advice from scripts/session-check.mjs at the start of release and approve-plan. contextAdvisoryTokens (default 300000, a positive whole number) is the context size above which it recommends compacting or a fresh session, once per session, and the handoff hook asks for .claude/plans/active.state.md (ESP-177). A 200k-context model never reaches the default, so lower it there. Read from the base branch.",
     "contextAdvisoryTokens": 300000
   },
   "output": {
