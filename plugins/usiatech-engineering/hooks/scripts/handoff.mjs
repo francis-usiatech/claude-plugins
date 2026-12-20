@@ -25,7 +25,10 @@ const OWN_TEXT = /^\s*<(?:task-notification|system-reminder|command-[a-z]+|local
 const LIMIT = 'Unattended mode approves nothing: merges, releases, deletes, scope changes and guard asks still wait for the user.'
 
 const readTail = (file) => {
-  const size = statSync(file).size
+  const st = statSync(file)
+  // A folder reports size 0 on Windows, which would read as an empty transcript.
+  if (!st.isFile()) throw new Error(`${file} is not a file`)
+  const size = st.size
   const length = Math.min(size, TAIL_BYTES)
   const buf = Buffer.alloc(length)
   const fd = openSync(file, 'r')
