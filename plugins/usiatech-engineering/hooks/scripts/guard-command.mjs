@@ -178,7 +178,7 @@ const quietPeer = ({ word, text }, blankedBody) => QUIET_COMMANDS.includes(word)
   (!blankedBody && MESSAGE_PEERS.test(text) && !RUNS_PROGRAM.test(text))
 
 // The command with data text blanked, or the command unchanged when the scan can't read it.
-const withoutDataText = (cmd, tool, shellMoved = false) => {
+export const withoutDataText = (cmd, tool, shellMoved = false) => {
   const bash = tool === 'Bash'
   // Security re-review: quotes and backslashes split a word only for the eye (rg --pr'e'=… is --pre).
   if (cmd.length > MAX_COMMAND_CHARS || [cmd, cmd.replace(/['"\\]/g, '')].some((c) => REDEFINES.test(c)) || (!bash && TYPOGRAPHIC_QUOTES.test(cmd))) return cmd
@@ -364,7 +364,7 @@ const readOnlySimple = (allWords, bash) => {
 }
 
 // The command split into simple commands of unquoted words, or null when the split can't read it.
-const simpleCommands = (cmd, bash) => {
+export const simpleCommands = (cmd, bash) => {
   const commands = [[]]
   let word = null
   const endWord = () => {
