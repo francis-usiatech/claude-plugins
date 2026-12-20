@@ -1,9 +1,12 @@
-// Runs the gate's steps for gate.mjs: one command at a time, each with its own log file, its summary line and its
-// expectNoDiff check. Kept apart from gate.mjs, which runs whenever it is loaded, so tests can drive a run directly
-// (for example with an interrupt that has already landed). Node built-ins only.
+// Runs the gate's steps for gate.mjs: one command at a time, or a batch of `parallel` ones together, each with its own
+// log file, its summary line and its expectNoDiff check. Kept apart from gate.mjs, which runs whenever it is
+// loaded, so tests can drive a run directly (for example with an interrupt that has already landed). Node built-ins
+// only.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, openSync, closeSync, writeSync, fstatSync, readSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { setMaxListeners } from 'node:events'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { runCommand } from '../mutation-test/mutation-runner.mjs'
 import { hasControlChar } from '../../templates/github/scripts/governance-rules.mjs'
@@ -117,34 +120,74 @@ export const utcNow = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
 // How the run record names a step (ESP-162): its name and command, so an edited command is never reused.
 const stepKey = (s) => `${s.name}\u0000${s.run}`
 
+// One step with its expectNoDiff check: whether it passed, its summary line with the end of a failing step's output,
+// and the time it passed.
+const runOne = async (root, s, log, signal) => {
+  const before = snapshotNoDiff(root, s.expectNoDiff)
+  const step = checkNoDiff(root, s, await runStep(log, s.name, s.run, { cwd: root, timeoutMs: s.timeoutMs, signal }), before)
+  const lines = [stepLine(step.ok, s.name, step)]
+  if (!step.ok) lines.push(`--- last ${TAIL_LINES} lines of "${s.name}"`, ...step.output(TAIL_BYTES).slice(-TAIL_LINES), '---')
+  return { ok: step.ok, lines, at: utcNow() }
+}
+
 /**
  * Runs the selected steps in the order given. A step in `earlier` (step key → UTC time, from the run record at the
- * same tree) isn't run again: it is shown as `PASSED EARLIER` with that time (ESP-162).
+ * same tree) isn't run again: it is shown as `PASSED EARLIER` with that time (ESP-162). Consecutive `parallel` steps
+ * of the same speed run together, at most `limit` at once (ESP-178); the whole batch finishes before a failure stops
+ * the run. Lines are in the order of `steps`, whichever finishes first.
  * @returns {Promise<{ failed: boolean, lines: string[], passed: Record<string, string> }>} passed holds every step key
  *   that passed in this run or earlier, with its time, for the next run record
  */
-export const runSelected = async (root, steps, log, signal, earlier = {}) => {
-  const lines = []
+export const runSelected = async (root, steps, log, signal, earlier = {}, limit = availableParallelism()) => {
+  // Every running step listens for the interrupt, so more than 10 at once would print a warning.
+  if (signal) setMaxListeners(0, signal)
+  const out = steps.map(() => [])
   const passed = {}
+  // Two steps with one name and command share a record key, so a key that failed is never recorded as passed.
+  const broke = new Set()
   let failed = false
-  for (const s of steps) {
-    if (s.skipped) { lines.push(`SKIPPED  ${s.name} (${s.skipped})`); continue }
+  let batch = []
+  const run = async (i) => {
+    const s = steps[i]
     // An interrupt that lands between two steps stops the gate before the next one starts (ESP-58).
-    if (failed || signal?.aborted) { lines.push(`NOT RUN  ${s.name}`); failed = true; continue }
-    const at = Object.hasOwn(earlier, stepKey(s)) ? earlier[stepKey(s)] : null
-    if (at) {
-      lines.push(`PASSED EARLIER  ${s.name} (${at})`)
-      passed[stepKey(s)] = at
-      continue
-    }
-    const before = snapshotNoDiff(root, s.expectNoDiff)
-    const step = checkNoDiff(root, s, await runStep(log, s.name, s.run, { cwd: root, timeoutMs: s.timeoutMs, signal }), before)
-    lines.push(stepLine(step.ok, s.name, step))
-    if (step.ok) passed[stepKey(s)] = utcNow()
-    else {
+    if (signal?.aborted) {
       failed = true
-      lines.push(`--- last ${TAIL_LINES} lines of "${s.name}"`, ...step.output(TAIL_BYTES).slice(-TAIL_LINES), '---')
+      out[i] = [`NOT RUN  ${s.name}`]
+      return
+    }
+    const step = await runOne(root, s, log, signal)
+    out[i] = step.lines
+    if (step.ok) passed[stepKey(s)] = step.at
+    else {
+      broke.add(stepKey(s))
+      failed = true
     }
   }
-  return { failed, lines, passed }
+  const runBatch = async () => {
+    const queue = batch
+    batch = []
+    const worker = async () => {
+      // After an unexpected error no queued step starts.
+      while (queue.length) await run(queue.shift()).catch((e) => { queue.length = 0; throw e })
+    }
+    // Every worker is waited for before an error is passed on, so the log isn't closed under a running step.
+    const done = await Promise.allSettled(Array.from({ length: Math.max(1, Math.min(limit, queue.length)) }, worker))
+    const broken = done.find((d) => d.status === 'rejected')
+    if (broken) throw broken.reason
+  }
+  for (const [i, s] of steps.entries()) {
+    if (s.skipped) { out[i] = [`SKIPPED  ${s.name} (${s.skipped})`]; continue }
+    const at = Object.hasOwn(earlier, stepKey(s)) ? earlier[stepKey(s)] : null
+    // A batch ends at an unmarked step and at the change to slow steps.
+    if (!at && batch.length && !(s.parallel && s.slow === steps[batch[0]].slow)) await runBatch()
+    if (failed || signal?.aborted) { out[i] = [`NOT RUN  ${s.name}`]; failed = true; continue }
+    if (at) {
+      out[i] = [`PASSED EARLIER  ${s.name} (${at})`]
+      passed[stepKey(s)] = at
+    } else if (s.parallel) batch.push(i)
+    else await run(i)
+  }
+  await runBatch()
+  for (const key of broke) delete passed[key]
+  return { failed, lines: out.flat(), passed }
 }

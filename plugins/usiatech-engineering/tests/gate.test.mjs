@@ -1,6 +1,7 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { availableParallelism } from 'node:os'
 import { spawn } from 'node:child_process'
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -96,6 +97,69 @@ describe('gate runner: steps and verdict (ESP-44)', () => {
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^FAIL {2}missing \(exit [1-9]\d*, \d+ s\)$/m)
     assert.equal(lines(r).at(-1), 'Gate: FAIL')
+  })
+})
+
+describe('gate runner: parallel steps (ESP-178)', () => {
+  const nap = (name) => ({ name, run: 'node -e "setTimeout(() => {}, 5000)"', parallel: true })
+
+  it('should finish two marked 5 s steps in under 9 s and pass', async (t) => {
+    if (availableParallelism() < 2) return t.skip('needs at least 2 CPUs')
+    const repo = repoWith({ verify: [nap('a'), nap('b')] })
+    const started = Date.now()
+    const r = await runGate(repo)
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.ok(Date.now() - started < 9000, `took ${Date.now() - started} ms`)
+    assert.equal(lines(r).at(-1), 'Gate: PASS')
+  })
+
+  it('should fail the gate when one marked step fails, print both, and run nothing after', async () => {
+    const r = await runGate(repoWith({ verify: [{ ...fail('a'), parallel: true }, { ...ok('b'), parallel: true }, ok('c')] }))
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^FAIL {2}a \(exit 3, \d+ s\)$/m)
+    assert.match(r.stdout, /^PASS {2}b \(exit 0, \d+ s\)$/m)
+    assert.match(r.stdout, /^NOT RUN {2}c$/m)
+    assert.equal(lines(r).at(-1), 'Gate: FAIL')
+  })
+
+  it('should reuse the passed sibling of a failed step on --resume', async () => {
+    const repo = repoWith({ verify: [{ ...fail('a'), parallel: true }, { ...ok('b'), parallel: true }] })
+    await runGate(repo)
+    const r = await runGate(repo, undefined, ['--resume'])
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^PASSED EARLIER {2}b /m)
+  })
+
+  for (const [what, extra] of [['a "parallel" that is not true or false', { parallel: 'yes' }], ['"parallel" with "expectNoDiff"', { parallel: true, expectNoDiff: ['dist/'] }]]) {
+    it(`should refuse ${what} and run nothing`, async () => {
+      const r = await runGate(repoWith({ verify: [{ ...ok('a'), ...extra }] }))
+      assert.equal(r.code, 2, r.stdout + r.stderr)
+      assert.match(r.stdout, /"parallel"/)
+      assert.doesNotMatch(r.stdout, /^PASS /m)
+    })
+  }
+
+  it('should stop every running step of a batch when interrupted', { timeout: 40000 }, async (t) => {
+    if (process.platform === 'win32') return t.skip('on Windows a test cannot send a process a signal it can handle')
+    if (availableParallelism() < 2) return t.skip('needs at least 2 CPUs')
+    const mark = (name) => ({ name, run: `node -e "require('fs').writeFileSync('.git/${name}', ''); setTimeout(() => {}, 30000)"`, parallel: true })
+    const repo = repoWith({ verify: [mark('a'), mark('b'), ok('c')] })
+    const child = spawn(process.execPath, [SCRIPT], { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    child.stdout.on('data', (d) => { stdout += d })
+    const closed = new Promise((resolve) => child.on('close', resolve))
+    try {
+      for (let i = 0; i < 400 && !['a', 'b'].every((n) => existsSync(path.join(repo, '.git', n))); i++) await sleep(50)
+      child.kill('SIGTERM')
+      assert.equal(await closed, 130, stdout)
+      const log = stdout.match(/^Log: (.+)$/m)?.[1].trim()
+      if (log) logs.push(log)
+      assert.match(stdout, /^FAIL {2}a \(interrupted, \d+ s\)$/m)
+      assert.match(stdout, /^FAIL {2}b \(interrupted, \d+ s\)$/m)
+      assert.match(stdout, /^NOT RUN {2}c$/m)
+    } finally {
+      child.kill('SIGKILL')
+    }
   })
 })
 

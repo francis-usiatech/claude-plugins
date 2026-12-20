@@ -2,7 +2,8 @@
 // Runs the repo's verification gate for the local `verify` skill (ESP-44): the fake-pass check first (ESP-158), then
 // the `verify` steps of .claude/engineering.json and the `verifyConditional` steps a changed file selects (a `when`
 // prefix match no `unless` glob excludes, ESP-160), every non-slow step before any `"slow": true` one. Prints one
-// line per step, in the order they ran, with its real exit code and ends with `Gate: PASS` or `Gate: FAIL`.
+// line per step, in run order, with its real exit code and ends with `Gate: PASS` or `Gate: FAIL`. Consecutive
+// `"parallel": true` steps run together, up to the CPU count (ESP-178); the others run one at a time.
 // Each full run records the tree hash it checked and the steps that passed, in the repo's git folder (ESP-162):
 // --resume at the same tree and config reuses the passed steps, and --rerun-fix (only with `"verifyRerun":
 // "fix-diff"`, ESP-161) reruns the `verify` steps, the fake-pass check and the conditional steps a fix selects since
@@ -92,6 +93,9 @@ const checkSteps = (steps, key, needsWhen) => {
     }
     // ESP-158: a slow step runs after every non-slow one.
     if (s.slow !== undefined && typeof s.slow !== 'boolean') throw new Error(`.claude/engineering.json "${key}": the "slow" of step "${printable(s.name)}" must be true or false.`)
+    // ESP-178: several steps running at once can't be told apart in a diff, so a changed file couldn't be blamed.
+    if (s.parallel !== undefined && typeof s.parallel !== 'boolean') throw new Error(`.claude/engineering.json "${key}": the "parallel" of step "${printable(s.name)}" must be true or false.`)
+    if (s.parallel && s.expectNoDiff?.length) throw new Error(`.claude/engineering.json "${key}": step "${printable(s.name)}" can't have both "parallel" and "expectNoDiff". Remove "parallel".`)
     // ESP-160: globs in the same spelling as `when` prefixes; only a step selected by `when` can have exclusions.
     // A glob matches whole paths, so a folder-style "web/live/" would match no file: it must be "web/live/**".
     if (s.unless !== undefined && !(needsWhen && Array.isArray(s.unless) && s.unless.length && s.unless.every((g) => isPathPrefix(g) && !g.endsWith('/')))) {
@@ -101,9 +105,9 @@ const checkSteps = (steps, key, needsWhen) => {
     }
   }
   // Only the keys the runner reads are kept, so no other key in the config can pass for the runner's own `skipped`.
-  return steps.map(({ name, run, when, unless, slow = false, timeoutMs = DEFAULT_STEP_TIMEOUT_MS, expectNoDiff = [] }) => (needsWhen
-    ? { name, run, when, ...(unless && { unless }), slow, timeoutMs, expectNoDiff }
-    : { name, run, slow, timeoutMs, expectNoDiff }))
+  return steps.map(({ name, run, when, unless, slow = false, parallel = false, timeoutMs = DEFAULT_STEP_TIMEOUT_MS, expectNoDiff = [] }) => (needsWhen
+    ? { name, run, when, ...(unless && { unless }), slow, parallel, timeoutMs, expectNoDiff }
+    : { name, run, slow, parallel, timeoutMs, expectNoDiff }))
 }
 
 // ESP-158: every non-slow step before any slow one, in config order inside each group.
