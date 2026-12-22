@@ -4,7 +4,7 @@ Public Claude Code plugin marketplace from UsiaTech.
 
 | Plugin               | Version | Install ID                      |
 | -------------------- | ------- | ------------------------------- |
-| UsiaTech Engineering | 0.32.0  | `usiatech-engineering@usiatech` |
+| UsiaTech Engineering | 0.33.0  | `usiatech-engineering@usiatech` |
 | UsiaTech Usage Band  | 0.3.3   | `usiatech-usage-band@usiatech`  |
 
 ## Install
