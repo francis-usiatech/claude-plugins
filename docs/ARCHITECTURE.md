@@ -2,7 +2,7 @@
 
 A complete guide to the two plugins in this marketplace: what they do, how the parts fit together, and every step they take.
 
-It describes `usiatech-engineering` 0.32.0 and `usiatech-usage-band` 0.3.3.
+It describes `usiatech-engineering` 0.33.0 and `usiatech-usage-band` 0.3.3.
 
 ## Contents
 
