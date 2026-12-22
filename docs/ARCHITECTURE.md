@@ -612,7 +612,7 @@ flowchart TD
     gate --> final
     s2 --> find{"Blocking findings?"}
     find -- "Yes" --> fix
-    fix --> again["Rerun the gate;<br/>governance re-reviews the fix"] --> final
+    fix --> again["Rerun the gate;<br/>re-review only a security fix, a file<br/>outside the plan or a risky file"] --> final
     find -- "No" --> final["Evidence matches the current files?"]
     final --> q["👤 All open decisions<br/>in one question"]
     q --> jt["Jira: testingComplete"]
