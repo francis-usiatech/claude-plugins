@@ -2,7 +2,7 @@
 
 A complete guide to the two plugins in this marketplace: what they do, how the parts fit together, and every step they take.
 
-It describes `usiatech-engineering` 0.32.0 and `usiatech-usage-band` 0.3.3.
+It describes `usiatech-engineering` 0.33.0 and `usiatech-usage-band` 0.3.3.
 
 ## Contents
 
@@ -612,7 +612,7 @@ flowchart TD
     gate --> final
     s2 --> find{"Blocking findings?"}
     find -- "Yes" --> fix
-    fix --> again["Rerun the gate;<br/>governance re-reviews the fix"] --> final
+    fix --> again["Rerun the gate;<br/>re-review only a security fix, a file<br/>outside the plan or a risky file"] --> final
     find -- "No" --> final["Evidence matches the current files?"]
     final --> q["👤 All open decisions<br/>in one question"]
     q --> jt["Jira: testingComplete"]

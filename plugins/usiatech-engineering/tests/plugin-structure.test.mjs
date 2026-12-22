@@ -91,7 +91,7 @@ describe('plugin structure: references', () => {
     assert.match(release, /\*\*Models:\*\*/)
     assert.match(release, /`reviewerModels\[<agent>\]` from the base-branch `\.claude\/engineering\.json`/)
     assert.match(release, /agent file's `model`/)
-    assert.match(release, /5 files or fewer, counting every file, runs `governance-reviewer` on `sonnet`/)
+    assert.doesNotMatch(release, /re-review[^\n]*runs `governance-reviewer` on `sonnet`/)
     const plan = body(read('skills', 'approve-plan', 'SKILL.md'))
     assert.match(plan, /`governance-reviewer` on `sonnet` when the plan's \*\*Files\*\* section lists 5 paths or fewer/)
     assert.match(plan, /`reviewerModels`/)
@@ -944,23 +944,27 @@ describe('plugin structure: review and release efficiency (ESP-11, 39, 42, 43, 4
   }
   const CODE_FOLDERS = ['skills/', 'agents/', 'commands/', 'hooks/', 'templates/', '.github/']
 
-  it('should give each PR one full review round and a governance-only re-review of a later fix (AC1)', () => {
+  it('should run one full review round per PR, when the branch is ready, and re-review only the narrow cases (AC1)', () => {
     const line = rule('One round per PR')
-    assert.match(line, /one full review round[^\n]*one full `governance-reviewer` pass[^\n]*one full stage-2 pass/i)
-    assert.match(line, /fix made after that round, whether it fixes a blocking finding or one the user decided on/)
-    assert.match(line, /one reviewer, `governance-reviewer`, on the fix diff only[^\n]*one checklist/)
-    assert.match(line, /say in the PR that the fix had a governance-only re-review/i)
-    assert.match(line, /`reviewers` doesn't include `governance-reviewer`[^\n]*the reviewer that raised the finding/)
+    assert.match(line, /one full review round, run once, when the branch is ready/)
+    assert.match(line, /one full `governance-reviewer` pass and one full stage-2 pass/i)
+    assert.match(line, /The gate runs alongside/)
+    assert.match(line, /Run no reviewer while building, per task or per commit/)
+    assert.match(line, /check the fixes with the gate, not with a reviewer: there is no second round/)
+    assert.match(line, /Say in the PR that the fixes made after the round were not re-reviewed/)
+    assert.match(line, /Narrow exception[^\n]*one re-review, on the fix diff only \(never the whole PR\)[^\n]*one checklist/)
+    assert.match(line, /\(a\) resolves a blocking finding from `security-reviewer`, \(b\) adds a file outside the plan's \*\*Files\*\* list, or \(c\) touches/)
+    assert.match(line, /For \(a\) run `security-reviewer`; for \(b\) and \(c\) run the agents `select-reviewers\.mjs` lists/)
+    assert.match(line, /`reviewers` doesn't include the agent you need[^\n]*the reviewer that raised the finding/)
+    assert.doesNotMatch(line, /full round again/i)
   })
 
-  it('should say exactly when a fix gets a full round again (AC1)', () => {
+  it('should name the files whose fix gets the narrow re-review, Markdown instructions included (AC1)', () => {
     const line = rule('One round per PR')
-    assert.match(line, /full round again only when/i)
-    assert.match(line, /outside the plan's \*\*Files\*\* list/)
-    for (const p of ['*rules*.mjs', '*checks*.mjs', '*policy*.mjs', '*guard*.mjs', '.github/workflows/', 'package.json']) assert.ok(line.includes(`\`${p}\``), p)
-    const code = line.match(/any file that is not Markdown under a ([^(]*) folder at any depth/)
-    assert.ok(code, 'a non-Markdown file in a code folder must trigger a full round')
-    for (const d of CODE_FOLDERS) assert.ok(code[1].includes(`\`${d}\``), d)
+    for (const p of ['*rules*.mjs', '*checks*.mjs', '*policy*.mjs', '*guard*.mjs', 'package.json', 'AGENTS.md', 'governance.rulesFile']) assert.ok(line.includes(`\`${p}\``), p)
+    const code = line.match(/any file under a ([^(]*) folder at any depth \(Markdown too\)/)
+    assert.ok(code, 'a file in a code folder, Markdown too, must trigger the re-review')
+    for (const d of [...CODE_FOLDERS, 'scripts/', 'output-styles/', '.claude/']) assert.ok(code[1].includes(`\`${d}\``), d)
     assert.match(line, /lockfile/)
     assert.match(line, ASK_PATHS)
   })
@@ -1001,7 +1005,7 @@ describe('plugin structure: review and release efficiency (ESP-11, 39, 42, 43, 4
     const steps = commit.split('\n').filter((l) => /^\d+\. /.test(l))
     const archive = steps.findIndex((l) => /archive the plan with the `approve-plan` skill/.test(l))
     assert.ok(archive > -1, 'section 1 must have an archive step')
-    assert.match(steps[archive], /last step before the commit[^\n]*after the review round and any fix re-review/)
+    assert.match(steps[archive], /last step before the commit[^\n]*after the review round and the fixes that follow it/)
     assert.match(steps[archive], /`\.claude\/plans\/active\.md`/)
     assert.match(steps[archive], /same commit/)
     assert.match(steps[archive], /record the final status as shipped/)
@@ -1110,7 +1114,6 @@ describe('plugin structure: fewer approval rounds (spec 2026-11-07-permission-pr
       for (const l of lines) assert.match(l, /count/i, `${s}: ${l.slice(0, 60)}`)
     }
     assert.match(releaseFile('review-round.md'), /\*\*In parallel:\*\*[^\n]*counting every file/)
-    assert.match(releaseFile('review-round.md'), /\*\*Models:\*\*[^\n]*counting every file/)
     // ESP-152: the file-count rule moved to the "Without planning.sensitivePaths" bullet under **Model:**.
     assert.match(skill('approve-plan'), /\*\*Without `planning\.sensitivePaths`:\*\*[^\n]*counting every path/)
   })
