@@ -25,7 +25,7 @@ Used by the PR governance review (GitHub Action `pr-governance.yml`) and by Clau
   - Possible self-review.
 - **Contradicts an Accepted ADR** (different ORM, queue, IdP, new infrastructure, etc.) without an ADR amendment in the same PR.
 - **Weakened governance or safety:**
-  - Changes that reduce checks in hooks, `.claude/**`, `REVIEW.md`, `.github/**`, RLS or auth.
+  - Changes that reduce checks in hooks, `.claude/**` (except *added* files under `.claude/plans/archive/`), `REVIEW.md`, `.github/**`, RLS or auth.
   - Tests deleted, skipped or weakened to pass.
 - **Data integrity:** a committed migration edited; a destructive schema change without expand/contract; audit rows updatable or deletable.
 
@@ -36,7 +36,7 @@ Used by the PR governance review (GitHub Action `pr-governance.yml`) and by Clau
   - a new dependency
   - changes to auth, Keycloak or roles
   - changes to infrastructure, CI or deploy
-  - changes to `AGENTS.md`, `CLAUDE.md` or `.claude/**`
+  - changes to `AGENTS.md`, `CLAUDE.md` or `.claude/**`, except *added* files under `.claude/plans/archive/` (editing or deleting one still counts)
 - **Missing required tests:**
   - API: 401, 403, cross-tenant, happy path, error path.
   - DB: a `test:rls` entry.

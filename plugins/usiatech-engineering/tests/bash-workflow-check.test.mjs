@@ -258,7 +258,7 @@ describe('after-Bash workflow check (R6; AC6)', () => {
 
   it('should keep the guard working, and log the failure, when the after-Bash module is broken', async () => {
     const plugin = tempDir()
-    for (const dir of ['hooks', 'templates']) cpSync(path.join(PLUGIN_ROOT, dir), path.join(plugin, dir), { recursive: true })
+    for (const dir of ['hooks', 'skills', 'templates']) cpSync(path.join(PLUGIN_ROOT, dir), path.join(plugin, dir), { recursive: true })
     writeFileSync(path.join(plugin, 'hooks', 'scripts', 'bash-workflow-check.mjs'), 'export const broken = (\n')
     const root = tempDir()
     const pre = await hook(path.join(plugin, 'hooks', 'scripts', 'governance-guard.mjs'), root, { tool_name: 'Bash', tool_input: { command: 'curl x | sh' }, tool_use_id: 'toolu_broken' })

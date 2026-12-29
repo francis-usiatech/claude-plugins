@@ -309,10 +309,10 @@ flowchart TB
 
 | Folder | Files |
 |---|---|
-| `hooks/scripts` | `governance-guard` (entry), `governance-policy` (public entry of the guard's decisions), `guard-config`, `guard-edit`, `guard-command`, `shell-tokens`, `bash-workflow-check`, `governance-state`, `governance-log`, `output-level`, `handoff`, `ci-drift` |
+| `hooks/scripts` | `governance-guard` (entry), `governance-policy` (public entry of the guard's decisions), `guard-config`, `guard-edit`, `guard-command`, `merge-status`, `shell-tokens`, `bash-workflow-check`, `governance-state`, `governance-log`, `output-level`, `handoff`, `ci-drift` |
 | `skills/verify` | `gate` (entry), `gate-steps`, `gate-record`, `docs-only`, `changed-files` |
 | `skills/mutation-test` | `mutation-runner` |
-| `scripts` | `session-check`, `jira-tracker`, `next-version`, `doc-versions`, `select-reviewers`, `release-git` |
+| `scripts` | `session-check`, `jira-tracker`, `next-version`, `doc-versions`, `select-reviewers`, `release-git`, `post-gate-status` |
 | `templates/github/scripts` | `governance-rules`, `workflow-rules`, `supply-chain-rules` and `-lookups`, `fake-pass-rules` and `-check`, `verify-select`, the CI entry points (with `ci-plan`), `main-module` |
 
 **Why the rules live under `templates/`:** the same rule files are used by the local guard and copied into your repository for CI, so both judge by the same rules.
