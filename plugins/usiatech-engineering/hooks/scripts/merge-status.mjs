@@ -194,7 +194,9 @@ const readCommand = (command, tool) => {
 
 // The folder `cd <target>` leads to from `from`, or null when the target is only known at run time.
 const resolveFolder = (from, target) => {
-  const bare = target.replace(/^(["'])(.*)\1$/, '$2').replace(/^(?:~|\$HOME|\$\{HOME\})(?=$|\/)/, os.homedir())
+  const named = target.replace(/^(["'])(.*)\1$/, '$2').replace(/^(?:~|\$HOME|\$\{HOME\})(?=$|\/)/, os.homedir())
+  // Git Bash writes `C:\repo` as `/c/repo`, which Node would read as a folder on the current drive.
+  const bare = process.platform === 'win32' ? named.replace(/^\/([a-z])(?=$|\/)/i, '$1:/') : named
   return /^[-~]|[$`]/.test(bare) ? null : path.resolve(from, bare)
 }
 

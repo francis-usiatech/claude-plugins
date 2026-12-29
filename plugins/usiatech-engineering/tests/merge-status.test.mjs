@@ -25,6 +25,8 @@ const run = async (root, command, gh, tool = 'Bash') => {
   return evaluate(input, { root, cfg, gh })
 }
 const refused = (r) => r?.decision === 'deny'
+// A folder as a shell command names it: bash reads a Windows backslash as an escape.
+const sh = (folder) => folder.replaceAll('\\', '/')
 const passing = [{ context: 'gate', state: 'success' }]
 
 describe('readGatePolicy (R2, R6)', () => {
@@ -172,30 +174,36 @@ describe('merge refusal (R6; AC6)', () => {
   it('should follow or refuse a folder change from outside a gated repo', async () => {
     const root = gated()
     const open = makeRepo()
-    for (const command of [`cd -- ${root} && gh pr merge 7`, `cd -P ${root} && gh pr merge 7`, `if cd ${root}; then gh pr merge 7; fi`,
-      `builtin cd ${root} && gh pr merge 7`, `X=1 cd ${root} && gh pr merge 7`, `bash -c "cd ${root} && gh pr merge 7"`,
+    for (const command of [`cd -- ${sh(root)} && gh pr merge 7`, `cd -P ${sh(root)} && gh pr merge 7`, `if cd ${sh(root)}; then gh pr merge 7; fi`,
+      `builtin cd ${sh(root)} && gh pr merge 7`, `X=1 cd ${sh(root)} && gh pr merge 7`, `bash -c "cd ${sh(root)} && gh pr merge 7"`,
       'cd "$REPO" && gh pr merge 7', 'cd - && gh pr merge 7']) {
       assert.ok(refused(await run(open, command, stubGh([]))), command)
     }
-    const many = Array.from({ length: 12 }, (_, i) => `cd ${open}/d${i}; `).join('')
+    const many = Array.from({ length: 12 }, (_, i) => `cd ${sh(open)}/d${i}; `).join('')
     writeFiles(open, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`d${i}/a`, 'a'])))
     assert.ok(!refused(await run(open, `${many}gh pr merge 7`, stubGh([]))), 'many folders of one ungated repo')
+  })
+
+  it('should follow a folder written as Git Bash writes it (/c/repo on Windows)', async () => {
+    const root = gated()
+    const drive = sh(root).replace(/^([a-z]):/i, (_, letter) => `/${letter.toLowerCase()}`)
+    assert.ok(refused(await run(makeRepo(), `cd ${drive} && gh pr merge 7`, stubGh([]))))
   })
 
   it('should apply the policy of every folder the command reaches', async () => {
     const root = gated()
     const open = makeRepo()
-    for (const command of [`(cd ${open} && ls) && gh pr merge 7`, `(cd ${open}); gh pr merge 7`, `ls | (cd ${open}) ; gh pr merge 7`]) {
+    for (const command of [`(cd ${sh(open)} && ls) && gh pr merge 7`, `(cd ${sh(open)}); gh pr merge 7`, `ls | (cd ${sh(open)}) ; gh pr merge 7`]) {
       assert.ok(refused(await run(root, command, stubGh([]))), command)
     }
     for (const [command, tool] of [
-      [`cd ${root} && gh api -X PUT repos/o/r/pulls/7/merge`],
-      [`cd ${root} && bash -c "gh pr merge 7"`],
-      [`gh pr merge 1; cd ${root} && gh pr merge 7`],
-      [`Set-Location ${root}; gh pr merge 7`, 'PowerShell'],
-      [`Push-Location -Path ${root}; gh pr merge 7`, 'PowerShell'],
+      [`cd ${sh(root)} && gh api -X PUT repos/o/r/pulls/7/merge`],
+      [`cd ${sh(root)} && bash -c "gh pr merge 7"`],
+      [`gh pr merge 1; cd ${sh(root)} && gh pr merge 7`],
+      [`Set-Location ${sh(root)}; gh pr merge 7`, 'PowerShell'],
+      [`Push-Location -Path ${sh(root)}; gh pr merge 7`, 'PowerShell'],
     ]) assert.ok(refused(await run(open, command, stubGh([]), tool)), command)
-    assert.ok(!refused(await run(root, `cd ${open} && gh pr merge 7`, stubGh([]))), 'a merge that really runs in an ungated repo')
+    assert.ok(!refused(await run(root, `cd ${sh(open)} && gh pr merge 7`, stubGh([]))), 'a merge that really runs in an ungated repo')
   })
 
   it('should stay linear on a long command that mentions a merge', async () => {
@@ -210,7 +218,7 @@ describe('merge refusal (R6; AC6)', () => {
     const root = gated()
     const open = makeRepo()
     const fakes = Array.from({ length: 12 }, (_, i) => `cd /nowhere${i}; `).join('')
-    assert.ok(refused(await run(open, `${fakes}cd ${root}; gh pr merge 7`, stubGh([]))))
+    assert.ok(refused(await run(open, `${fakes}cd ${sh(root)}; gh pr merge 7`, stubGh([]))))
     const started = Date.now()
     assert.ok(refused(await run(root, `${'cd x; '.repeat(20000)}gh pr merge 7`, stubGh([]))))
     assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`)

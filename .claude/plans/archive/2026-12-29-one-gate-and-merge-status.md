@@ -100,3 +100,4 @@ Deviations:
 - Review fixes made after the one narrow re-review were checked by the full gate only.
 - `verify` moved ESP-183 and ESP-184 to In Testing after the gate run, not before it.
 
+- After the PR opened, Windows CI failed: two tests used backslash paths in bash commands, and the guard did not read Git Bash `/c/...` paths. Both fixed in a second commit, checked by the gate only.
