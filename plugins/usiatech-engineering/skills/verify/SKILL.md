@@ -12,6 +12,11 @@ This skill runs in a forked subagent with no session history. Its input is the a
 
 **One full gate per PR:** use `--iterate` while building. The full gate runs once per PR, alongside the `release` review round (ESP-159), and the AC evidence check comes after the last gate run. Any code change after a full gate, tests-only included, needs the full gate again before the commit. A repo that sets `"verifyRerun": "fix-diff"` may use `--rerun-fix` for that rerun instead (ESP-161); a repo whose task runner caches its suites keeps the full rerun.
 
+**Where the full gate runs (ADR-0006):** before a full run, `--resume` or `--rerun-fix`, run `node "${CLAUDE_PLUGIN_ROOT}/skills/verify/gate.mjs" --full-gate` from the repo root. It reads the base branch.
+- `full gate: session` (the default, with any reason in brackets): follow this skill as written.
+- `full gate: pr`: the session never runs the full gate. Do a `verify --iterate` run (the `--iterate` steps below) instead, whatever the arguments, and report `Gate: PENDING (the full gate runs on the PR)`. A criterion that needs the full suite stays `pending: PR gate`. A failed partial run is still a failure.
+- Exit 2: **Gate: FAIL**; report the line it printed.
+
 **When the arguments start with `--resume` or `--rerun-fix`:** run the numbered steps below with that flag passed to the runner in step 3 (`gate.mjs --resume` or `gate.mjs --rerun-fix`), after the evidence lines are split off.
 - `--resume` (ESP-162): after a failure with no change to the tree or config, such as a service that didn't start. The runner reuses the steps that passed at the same tree, shows each as `PASSED EARLIER (<time>)`, and runs from the failed step. With a changed tree or config it says why and runs every step.
 - `--rerun-fix` (ESP-161): only with `"verifyRerun": "fix-diff"`. The runner names the full pass it builds on (`Rerun after full gate at tree <hash> (<time>)`) and runs the `verify` steps, the fake-pass check and the conditional steps the fix selects. Exit 2 (no option, no recorded full pass, a changed config) is **Gate: FAIL**: run the full gate.

@@ -7,7 +7,7 @@
 // Each full run records the tree hash it checked and the steps that passed, in the repo's git folder (ESP-162):
 // --resume at the same tree and config reuses the passed steps, and --rerun-fix (only with `"verifyRerun":
 // "fix-diff"`, ESP-161) reruns the `verify` steps, the fake-pass check and the conditional steps a fix selects since
-// the last full pass. --tree-hash prints the tree hash and runs nothing.
+// the last full pass. --tree-hash prints the tree hash and runs nothing, and --full-gate prints where the full gate runs.
 // Each step's full output goes to a log file of its own in a private folder under the OS temp folder, so nothing has
 // to be piped or filtered; gate.log there lists each command and its result. Folders older than 7 days are removed.
 // A step that runs past its timeout is stopped with every process it started and fails the gate (ESP-52): its own
@@ -38,6 +38,7 @@ import { isPlainObject, isNonEmptyString } from '../../templates/github/scripts/
 import { editDistance } from '../../templates/github/scripts/supply-chain-rules.mjs'
 import { isDocsOnly, instructionImports } from './docs-only.mjs'
 import { gitList, changedFiles, isRef, baseBranchOf, resolveBase, coversBranch } from './changed-files.mjs'
+import { readGatePolicy } from '../../hooks/scripts/merge-status.mjs'
 
 const FAKE_PASS_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../templates/github/scripts/fake-pass-check.mjs')
 const FAKE_PASS_NAME = 'fake-pass check'
@@ -432,12 +433,22 @@ const parseRunArgs = (args) => {
   return null
 }
 
+// `--full-gate` runs nothing: it prints where this repo's full gate runs, read from the base branch (ADR-0006).
+const printFullGate = () => {
+  const policy = readGatePolicy(process.cwd())
+  if (policy.error) {
+    console.log(`full gate: unknown (${printable(policy.error)})`)
+    process.exitCode = 2
+  } else console.log(`full gate: ${policy.fullGate}${policy.note ? ` (${policy.note})` : ''}`)
+}
+
 const args = process.argv.slice(2)
 const parsed = parseRunArgs(args)
 const mode = parsed?.mode
-if (!mode) {
+if (args.length === 1 && args[0] === '--full-gate') printFullGate()
+else if (!mode) {
   // A misspelt flag must not run the slow full gate, or pass for a partial run.
-  console.log(`The gate could not start: it takes no argument, --iterate, --tree-hash, --base <ref>, or --check, --resume or --rerun-fix [--base <ref>], not ${args.map((a) => `"${printable(a)}"`).join(' ')}.`)
+  console.log(`The gate could not start: it takes no argument, --iterate, --tree-hash, --full-gate, --base <ref>, or --check, --resume or --rerun-fix [--base <ref>], not ${args.map((a) => `"${printable(a)}"`).join(' ')}.`)
   console.log(FULL.verdict(true))
   process.exitCode = 2
 } else {

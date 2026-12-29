@@ -517,7 +517,7 @@ describe('gate runner: diff base and scan count (ESP-55 AC12)', () => {
   it('should fail the gate when the fake-pass check prints no scan count', async () => {
     // A copy of the runner whose fake-pass check exits 0 without a word: it can't be told from one that checked nothing.
     const copy = path.join(tempDir('usiatech-plugin-copy-'), 'plugin')
-    for (const dir of ['skills', 'templates']) cpSync(path.join(PLUGIN_ROOT, dir), path.join(copy, dir), { recursive: true })
+    for (const dir of ['hooks', 'skills', 'templates']) cpSync(path.join(PLUGIN_ROOT, dir), path.join(copy, dir), { recursive: true })
     writeFileSync(path.join(copy, 'templates', 'github', 'scripts', 'fake-pass-check.mjs'), 'process.exitCode = 0\n')
     const r = await runNode(path.join(copy, 'skills', 'verify', 'gate.mjs'), { cwd: repoWith({ verify: [ok('tests')] }) })
     if (logPath(r)) logs.push(logPath(r))

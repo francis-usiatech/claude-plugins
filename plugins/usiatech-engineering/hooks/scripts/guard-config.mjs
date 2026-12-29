@@ -154,6 +154,9 @@ const checkPlanning = (cfg, advise) => {
   })
 }
 
+// A commit status name: the merge check (ADR-0006) and the config report use the same rule.
+export const isStatusName = (v) => typeof v === 'string' && v.trim() !== '' && !/[\u0000-\u001f\u007f]/.test(v)
+
 /**
  * Checks the shape of the keys the guard reads. Invalid keys are reported and dropped (so defaults apply), or
  * replaced by their strictest value where the default would be looser; invalid command rules are dropped one by one.
@@ -237,6 +240,9 @@ export const sanitizeConfig = (raw) => {
   // ESP-156: the plan is the pointer to the approved work, so its writes are trusted unless the repo opts out. The link
   // checks still ask, and governance-reviewer still checks scope added after approval.
   gov.planEdits ??= 'all'
+  // ADR-0006: the merge check reads this from the base branch; reported here so a typo is seen before it is merged.
+  if (gov.mergeStatus != null && !isStatusName(gov.mergeStatus)) escalate('"governance.mergeStatus" must be a status name')
+  if (cfg.fullGate != null && !['session', 'pr'].includes(cfg.fullGate)) advise('"fullGate" must be "session" or "pr"')
   // ESP-166 (ADR-0005): one setting per restriction. A bad value only makes the guard stricter, so it is advisory.
   const settings = resolveSettings(gov)
   advise(...settings.problems)
