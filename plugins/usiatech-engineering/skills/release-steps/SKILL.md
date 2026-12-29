@@ -28,9 +28,11 @@ Repo `AGENTS.md` rules win on conflict.
 2. Stage exactly the files the arguments list (`git add <paths>`). Never use `git add -A` / `git add .`. Never stage `.env*` (except `.env.example`), credentials or scratch output; return any such file as an open decision.
 3. Commit once with the message file: `git commit -F "<file>"`. The message is in conventional format, `type(scope): summary` (≤ 72 chars), with a body giving the why, references and migration notes; the `release` skill wrote it.
 4. Push the branch and open the PR into the base branch with the PR body file. Return the PR link.
+5. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/post-gate-status.mjs"` from the repo root. It posts the repo's `governance.mergeStatus` on the pushed head after a session-run gate, and does nothing in a repo that names none or runs the gate on the PR. Return the line it prints; a non-zero exit is a failure: the guard will refuse the merge.
 
 ## Pull request into the base branch (phase `merge`)
-- Merge the PR only when the arguments say the user approved it or a standing merge rule applies.
+- Merge the PR only when the arguments say the user approved it or a standing merge rule applies. In a repo with `governance.mergeStatus`, run `gh pr merge <number>` on its own: the guard refuses it until the PR head has that status.
+- **`full gate: pr`** (`node "${CLAUDE_PLUGIN_ROOT}/skills/verify/gate.mjs" --full-gate`), Jira tracker only: before the merge, fire `testingComplete` for the archived plan's keys once the PR head's `governance.mergeStatus` is `success`. Without it, move nothing and don't merge.
 - **On merge, Jira tracker only** (see "Jira tracker" below): this step runs once the PR has merged into the base branch, meaning this run merged it or `gh pr view <n> --json state` shows `MERGED`.
   - The keys are the Jira tickets named by the tasks in the archived plan for this branch, the one whose final status names the branch. If there's no such plan, or its tasks name no keys, say so; don't skip without a word.
   - For each key, fire `merged`. Skip a docs-only ticket without its approval line in the plan's Change log, and say it waits at `devComplete` for the user's review.

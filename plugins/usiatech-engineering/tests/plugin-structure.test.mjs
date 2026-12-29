@@ -1313,3 +1313,26 @@ describe('plugin structure: release sections the config turns on (ESP-176; spec 
     assert.match(main(), /before you spawn any reviewer, read `\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/release\/review-round\.md`/)
   })
 })
+
+describe('plugin structure: full gate on the PR and merge status (ADR-0006)', () => {
+  it('should except only added plan archives from both .claude rules of the review template (ESP-183)', () => {
+    const lines = read('templates', 'REVIEW.example-hei.md').split('\n').filter((l) => l.includes('`.claude/**`'))
+    assert.equal(lines.length, 2)
+    for (const line of lines) assert.match(line, /except \*added\* files under `\.claude\/plans\/archive\/`/, line)
+  })
+
+  it('should make verify, release, release-steps and governance-reviewer follow the full-gate mode', () => {
+    const verify = body(read('skills', 'verify', 'SKILL.md'))
+    const release = body(read('skills', 'release', 'SKILL.md'))
+    const steps = body(read('skills', 'release-steps', 'SKILL.md'))
+    for (const text of [verify, release]) {
+      assert.match(text, /gate\.mjs" --full-gate/)
+      assert.match(text, /verify --iterate/)
+      assert.match(text, /pending: PR gate/)
+    }
+    assert.match(steps, /post-gate-status\.mjs/)
+    assert.match(steps, /`testingComplete`[^\n]*`success`/)
+    assert.match(body(read('agents', 'governance-reviewer.md')), /pending: PR gate/)
+    assert.match(body(read('skills', 'approve-plan', 'SKILL.md')), /pending: PR gate/)
+  })
+})

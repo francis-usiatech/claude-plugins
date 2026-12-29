@@ -11,6 +11,7 @@ import { SHELL_TOOLS } from './governance-state.mjs'
 import { CASE_INSENSITIVE_FS, CONFIG_FILE, sanitizeConfig, pendingAdvice, decision, bySetting } from './guard-config.mjs'
 import { EDIT_TOOLS, gitProbe, decideEdit } from './guard-edit.mjs'
 import { decideBash } from './guard-command.mjs'
+import { mergeRefusal } from './merge-status.mjs'
 export { CASE_INSENSITIVE_FS, CONFIG_FILE, loadConfig, sanitizeConfig, configMarkerPath, pendingAdvice, recordAdvice } from './guard-config.mjs'
 export { gitProbe, planFiles } from './guard-edit.mjs'
 export { readOnlyCommand } from './guard-command.mjs'
@@ -35,7 +36,7 @@ export { readOnlyCommand } from './guard-command.mjs'
  *   configWarning (advisory config problems due to be shown; the caller logs configLogReason, which names them all,
  *   then passes configHash to recordAdvice) and markerError never change the decision.
  */
-export const evaluate = async (input, { root, cfg = {}, configError = null, git = gitProbe, pathApi = path, caseInsensitive = CASE_INSENSITIVE_FS, lookups, lookupDeadlineMs, homeDir = os.homedir(), tmpDir = os.tmpdir(), uid = process.getuid?.(), markerFile, longName = pathApi === path ? realpathSync.native : null }) => {
+export const evaluate = async (input, { root, cfg = {}, configError = null, git = gitProbe, pathApi = path, caseInsensitive = CASE_INSENSITIVE_FS, lookups, lookupDeadlineMs, homeDir = os.homedir(), tmpDir = os.tmpdir(), uid = process.getuid?.(), markerFile, longName = pathApi === path ? realpathSync.native : null, gh }) => {
   const tool = input.tool_name || ''
   const ti = input.tool_input || {}
   const safe = sanitizeConfig(cfg)
@@ -56,7 +57,13 @@ export const evaluate = async (input, { root, cfg = {}, configError = null, git 
       target = JSON.stringify(target)
       result = bySetting('governance.uncheckable', safe.gov.settings.edit.uncheckable, 'The edit target is not a file path string. Confirm the edit.', target, allowed)
     } else result = await decideEdit(target, safe, git, root, pathApi, caseInsensitive, tool, ti, { lookups, deadlineMs: lookupDeadlineMs }, { homeDir, tmpDir, uid, session: input.session_id, longName, allowed })
-  } else return null
+  } else if (!tool.startsWith('mcp__')) return null
+  // ADR-0006: a merge needs the repo's passing gate status. A deny, so no setting and no bypass lifts it.
+  if ((SHELL_TOOLS.includes(tool) || tool.startsWith('mcp__')) && result?.decision !== 'deny') {
+    const why = await mergeRefusal({ tool, command: target, cwd: input.cwd || root, gh })
+    if (why) result = decision('deny', `Blocked: ${why}.`, target || tool)
+  }
+  if (tool.startsWith('mcp__') && !result) return null
   if (allowed.length) result = { ...(result ?? decision(null, '', target)), configAllowed: [...new Set(allowed)] }
   // ESP-166 (ADR-0005): governance.bypass lets every ask through that isn't fixed; denies stay. A broken config is
   // never read as a bypass, so the escalation below still asks.
